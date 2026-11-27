@@ -1,0 +1,37 @@
+name: shim-herolte
+
+# Bare-metal S-Boot XNU loader (shim/herolte/out/xnu_boot.Image and probe.Image)
+# for the Galaxy S7 (SM-G930F, Exynos 8890). Built with gcc-aarch64-linux-gnu.
+# Nothing of Apple's is in the artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [herolte]
+    paths:
+      - "shim/**"
+      - ".github/workflows/shim-herolte.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install aarch64 cross toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - name: Build herolte S-Boot loader
+        run: |
+          set -euo pipefail
+          cd shim/herolte
+          CROSS=aarch64-linux-gnu- sh build.sh
+          cd out
+          sha256sum probe.Image xnu_boot.Image | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shim-herolte
+          path: |
+            shim/herolte/out/probe.Image
+            shim/herolte/out/xnu_boot.Image
+            shim/herolte/out/SHA256SUMS

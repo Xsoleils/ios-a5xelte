@@ -9,16 +9,26 @@ import Foundation
 
 // MARK: - Modem Protocol Models
 struct ModemState {
-    var powerOn: Bool = true
-    var simState: String = "SIM Ready"
-    var operatorName: String = "Exynos Shannon SIPC5"
-    var rat: String = "LTE Advanced"
-    var rssiDbm: Int = -78
-    var bars: Int = 4
-    var ipAddress: String = "10.42.0.15"
-    var rxBytes: UInt64 = 1048576
-    var txBytes: UInt64 = 524288
+    var hardwareConnected: Bool = false
+    var powerOn: Bool = false
+    var cpCtrlHex: String = "0x0"
+    var cpStatHex: String = "0x0"
+    var issr0Hex: String = "0x0"
+    var issr1Hex: String = "0x0"
+    var sbdInfo: String = "Skipped (CP off)"
+    var linkUp: Bool = false
+    var simState: String = "Not Ready (Safe Probe)"
+    var operatorName: String = "Exynos Shannon 335 (Probe)"
+    var rat: String = "Safe Probe Mode"
+    var rssiDbm: Int = 0
+    var bars: Int = 0
+    var ipAddress: String = "None (en1 down)"
+    var rxPackets: UInt64 = 0
+    var txPackets: UInt64 = 0
+    var rxBytes: UInt64 = 0
+    var txBytes: UInt64 = 0
     var activeCall: String? = nil
+    var lastRawStatus: String = ""
 }
 
 struct SMSMessage {
@@ -43,6 +53,7 @@ final class ModemBridge {
 
     private init() {
         openDevice()
+        refreshStatus()
         startMonitoring()
     }
 
@@ -52,9 +63,13 @@ final class ModemBridge {
             fd = open(fallbackDevPath, O_RDWR | O_NONBLOCK)
         }
         if fd >= 0 {
-            onLogMessage?("[OK] Opened modem interface fd=\(fd)")
+            state.hardwareConnected = true
+            onLogMessage?("[OK] Opened hardware modem node fd=\(fd)")
         } else {
-            onLogMessage?("[INFO] Modem device node not mounted, running in diagnostic simulation mode.")
+            state.hardwareConnected = false
+            state.simState = "No Device Node (Simulated)"
+            state.operatorName = "Simulated (no /dev/herolte_modem)"
+            onLogMessage?("[INFO] /dev/herolte_modem not present, running in diagnostic simulation mode.")
         }
     }
 
@@ -65,22 +80,62 @@ final class ModemBridge {
         }
     }
 
+    private func readDeviceFromStart() -> String? {
+        guard fd >= 0 else { return nil }
+        var buf = [UInt8](repeating: 0, count: 512)
+        let n = pread(fd, &buf, buf.count - 1, 0)
+        guard n > 0 else { return nil }
+        return String(bytes: buf[0..<n], encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func parseTelemetry(_ line: String) {
+        state.lastRawStatus = line
+        guard line.hasPrefix("SHANNON 8890 MODEM:") else { return }
+        for token in line.split(separator: " ") {
+            let parts = token.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = String(parts[0])
+            let val = String(parts[1])
+            switch key {
+            case "PWR":
+                state.powerOn = (val == "1")
+                state.simState = state.powerOn ? "CP Powered (Safe Probe)" : "CP Powered OFF"
+                state.rat = state.powerOn ? "Shannon 335 (Probe)" : "Baseband OFF"
+            case "CTRL":
+                state.cpCtrlHex = val
+            case "STAT":
+                state.cpStatHex = val
+            case "ISSR0":
+                state.issr0Hex = val
+            case "ISSR1":
+                state.issr1Hex = val
+            case "SBD":
+                state.sbdInfo = (val == "0x0/0") ? "Not Initialized (0x0/0)" : val
+            case "LINK":
+                state.linkUp = (val == "1")
+                state.ipAddress = state.linkUp ? "en1 Link UP" : "None (en1 down, Wi-Fi en0 primary)"
+            case "RX_PKT":
+                state.rxPackets = UInt64(val) ?? state.rxPackets
+            case "TX_PKT":
+                state.txPackets = UInt64(val) ?? state.txPackets
+            case "RX_B":
+                state.rxBytes = UInt64(val) ?? state.rxBytes
+            case "TX_B":
+                state.txBytes = UInt64(val) ?? state.txBytes
+            default:
+                break
+            }
+        }
+    }
+
     func refreshStatus() {
         if fd >= 0 {
-            // Read from character device if available
-            var buf = [UInt8](repeating: 0, count: 256)
-            let n = read(fd, &buf, buf.count)
-            if n > 0 {
-                let msg = String(bytes: buf[0..<n], encoding: .utf8) ?? "binary data (\(n) bytes)"
-                onLogMessage?("Modem RX: \(msg)")
+            if let msg = readDeviceFromStart() {
+                parseTelemetry(msg)
             }
         } else {
-            // Jitter signal slightly to simulate active baseband monitoring
-            let delta = Int.random(in: -2...2)
-            state.rssiDbm = min(-50, max(-115, state.rssiDbm + delta))
-            state.bars = state.rssiDbm > -70 ? 4 : (state.rssiDbm > -85 ? 3 : (state.rssiDbm > -100 ? 2 : 1))
-            state.rxBytes += UInt64.random(in: 128...2048)
-            state.txBytes += UInt64.random(in: 64...512)
+            state.powerOn = false
+            state.linkUp = false
         }
         onStateChanged?(state)
     }
@@ -88,22 +143,35 @@ final class ModemBridge {
     func sendRawCommand(_ cmd: String) -> String {
         onLogMessage?("TX: \(cmd)")
         if fd >= 0 {
-            let data = cmd + "\r\n"
-            _ = data.withCString { write(fd, $0, strlen($0)) }
-            return "Command dispatched to baseband fd=\(fd)"
+            let data = cmd + "\n"
+            let written = data.withCString { write(fd, $0, strlen($0)) }
+            if written < 0 {
+                let err = errno
+                let msg = "ERR write failed (errno=\(err): \(String(cString: strerror(err))))"
+                onLogMessage?(msg)
+                return msg
+            }
+            if let reply = readDeviceFromStart() {
+                if reply.hasPrefix("SHANNON 8890 MODEM:") {
+                    parseTelemetry(reply)
+                    onStateChanged?(state)
+                }
+                return reply
+            }
+            return "OK (dispatched to /dev/herolte_modem fd=\(fd))"
         } else {
             if cmd.uppercased().hasPrefix("AT+CSQ") {
-                return "+CSQ: 21,99\nOK (RSSI: \(state.rssiDbm) dBm)"
+                return "+CSQ: 99,99\nOK (Simulation mode — no /dev/herolte_modem)"
             } else if cmd.uppercased().hasPrefix("AT+CPIN?") {
-                return "+CPIN: READY\nOK"
+                return "+CPIN: NOT READY\nOK (Simulation mode)"
             } else if cmd.uppercased().hasPrefix("AT+COPS?") {
-                return "+COPS: 0,0,\"Exynos Shannon 8890\",7\nOK"
+                return "+COPS: 0\nOK (Simulation mode)"
             } else if cmd.uppercased().hasPrefix("AT+CREG?") {
-                return "+CREG: 0,1\nOK (Registered, home network)"
+                return "+CREG: 0,0\nOK (Simulation mode)"
             } else if cmd.uppercased().hasPrefix("AT+CGDCONT?") {
-                return "+CGDCONT: 1,\"IP\",\"internet\",\"\(state.ipAddress)\",0,0\nOK"
+                return "+CGDCONT: none\nOK (Simulation mode)"
             }
-            return "OK [SIPC5 Simulated Response for '\(cmd)']"
+            return "OK [Simulation mode for '\(cmd)']"
         }
     }
 
@@ -265,21 +333,21 @@ final class StatusViewController: UITableViewController {
 
     private func updateTable(_ state: ModemState) {
         rows = [
+            ("Driver Backend", state.hardwareConnected ? "/dev/herolte_modem (Live)" : "Simulation (node missing)"),
             ("Baseband Architecture", "Samsung Shannon 335 / SIPC 5.0"),
             ("SoC Modem Memory Base", "0xF0000000 (136 MiB)"),
-            ("IPC Shared Memory (SBD)", "0xF8000000 (8 MiB)"),
-            ("Mailbox MMIO", "0x10540000 (MCU_IPC, SPI 338)"),
-            ("PMU CP Power Status", state.powerOn ? "Powered ON (CP_PWRON)" : "OFF"),
-            ("SIM Card Status", state.simState),
+            ("IPC Shared Memory (SBD)", state.sbdInfo),
+            ("Mailbox MMIO", "0x10540000 (ISSR0=\(state.issr0Hex), ISSR1=\(state.issr1Hex))"),
+            ("PMU CP Power Status", state.powerOn ? "Powered ON (\(state.cpCtrlHex), STAT=\(state.cpStatHex))" : "Powered OFF (\(state.cpCtrlHex), STAT=\(state.cpStatHex))"),
+            ("SIM / Baseband State", state.simState),
             ("Network Operator", state.operatorName),
             ("Radio Access Tech (RAT)", state.rat),
-            ("Signal Strength", "\(state.rssiDbm) dBm (\(state.bars)/4 Bars)"),
-            ("PDP Virtual Interface", "en1 / pdp_ip0 (Active)"),
-            ("Cellular IP Address", state.ipAddress),
-            ("Network Rx Traffic", "\(state.rxBytes / 1024) KiB"),
-            ("Network Tx Traffic", "\(state.txBytes / 1024) KiB"),
+            ("PDP Virtual Interface", state.linkUp ? "en1 (Link UP)" : "en1 (Link DOWN, Wi-Fi en0 primary)"),
+            ("Cellular IP / Link", state.ipAddress),
+            ("Network Rx Traffic", "\(state.rxPackets) pkts (\(state.rxBytes / 1024) KiB)"),
+            ("Network Tx Traffic", "\(state.txPackets) pkts (\(state.txBytes / 1024) KiB)"),
             ("Active Voice Session", state.activeCall ?? "None (Idle)"),
-            ("Hardware Protection", "EFS (sda3) / S-Boot LOCKED")
+            ("Hardware Protection", "EFS (sda3) / S-Boot / CH245 LOCKED")
         ]
         tableView.reloadData()
     }
@@ -344,6 +412,22 @@ final class SMSViewController: UIViewController {
         sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
         view.addSubview(sendButton)
 
+        let quickStack = UIStackView()
+        quickStack.translatesAutoresizingMaskIntoConstraints = false
+        quickStack.axis = .horizontal
+        quickStack.distribution = .fillEqually
+        quickStack.spacing = 8
+        for cmd in ["STATUS", "PMU", "MBOX", "AT+CSQ"] {
+            let b = UIButton(type: .system)
+            b.setTitle(cmd, for: .normal)
+            b.titleLabel?.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+            b.backgroundColor = .secondarySystemFill
+            b.layer.cornerRadius = 6
+            b.addTarget(self, action: #selector(quickCommandTapped(_:)), for: .touchUpInside)
+            quickStack.addArrangedSubview(b)
+        }
+        view.addSubview(quickStack)
+
         logTextView.translatesAutoresizingMaskIntoConstraints = false
         logTextView.isEditable = false
         logTextView.backgroundColor = .secondarySystemBackground
@@ -367,14 +451,25 @@ final class SMSViewController: UIViewController {
             sendButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             sendButton.heightAnchor.constraint(equalToConstant: 44),
 
-            logTextView.topAnchor.constraint(equalTo: sendButton.bottomAnchor, constant: 14),
+            quickStack.topAnchor.constraint(equalTo: sendButton.bottomAnchor, constant: 10),
+            quickStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            quickStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            quickStack.heightAnchor.constraint(equalToConstant: 34),
+
+            logTextView.topAnchor.constraint(equalTo: quickStack.bottomAnchor, constant: 10),
             logTextView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             logTextView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             logTextView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
         ])
 
         appendLog("HeroPhone Modem Terminal initialized.")
-        appendLog("Pre-programmed commands: AT+CSQ, AT+CPIN?, AT+COPS?, AT+CREG?")
+        appendLog("Hardware commands: STATUS, PMU, MBOX, AT+CSQ, AT+CPIN?, AT+COPS?")
+    }
+
+    @objc private func quickCommandTapped(_ sender: UIButton) {
+        guard let cmd = sender.title(for: .normal) else { return }
+        let resp = ModemBridge.shared.sendRawCommand(cmd)
+        appendLog(resp)
     }
 
     private func appendLog(_ msg: String) {
@@ -387,8 +482,9 @@ final class SMSViewController: UIViewController {
     @objc private func sendTapped() {
         guard let target = recipientField.text?.trimmingCharacters(in: .whitespaces), !target.isEmpty else { return }
         let body = messageField.text?.trimmingCharacters(in: .whitespaces) ?? ""
+        let upper = target.uppercased()
 
-        if target.uppercased().hasPrefix("AT") {
+        if upper.hasPrefix("AT") || upper == "STATUS" || upper == "PMU" || upper == "MBOX" || body.isEmpty {
             let resp = ModemBridge.shared.sendRawCommand(target)
             appendLog(resp)
         } else {
