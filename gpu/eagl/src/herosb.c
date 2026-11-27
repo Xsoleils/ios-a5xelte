@@ -343,17 +343,28 @@ report_ranges(void *unused)
       ranges_raised, snapshot_hooked, poster_hooked);
 }
 
+static void
+clear_status_bar_override(void)
+{
+   CFStringRef key = CFSTR("UIStatusBarVisualProviderClassName");
+   CFPreferencesSetValue(key, NULL, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+   CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+
 __attribute__((constructor)) static void
 herosb_start(void)
 {
    install_daily_hooks(NULL);
    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, install_daily_hooks);
+   dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, install_daily_hooks);
    if (access(DROP_DIR "fps.off", F_OK) != 0) {
       raise_frame_rates();
       dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, report_ranges);
    }
    if (access(DROP_DIR "gestures.off", F_OK) != 0)
       ask_for_gestures();
+   else
+      clear_status_bar_override();
    if (access(DROP_DIR "wallpaper.off", F_OK) == 0)
       return;
    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);

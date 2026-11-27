@@ -147,7 +147,9 @@ final class ModemBridge {
             let written = data.withCString { write(fd, $0, strlen($0)) }
             if written < 0 {
                 let err = errno
-                let msg = "ERR write failed (errno=\(err): \(String(cString: strerror(err))))"
+                let msg = (err == EPERM)
+                    ? "ERR EPERM: EFS/NVRAM/RFS channel 245 write-protected"
+                    : "ERR write failed (errno=\(err): \(String(cString: strerror(err))))"
                 onLogMessage?(msg)
                 return msg
             }

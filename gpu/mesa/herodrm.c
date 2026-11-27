@@ -63,7 +63,7 @@ struct hbo {
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static io_connect_t conn;
 static struct hbo bos[MAX_BOS + 1];     /* by kernel handle */
-#define MAX_PRIME 256
+#define MAX_PRIME 512
 static struct { int fd; uint32_t handle; } primes[MAX_PRIME];  /* imported surfaces' stand-in descriptors */
 static int debug = -1;
 static uint64_t submits, faults;
@@ -639,7 +639,7 @@ struct herodrm_surface {
 EXPORT int
 herodrm_surface_import(uint32_t surface_id, struct herodrm_surface *info)
 {
-   int r = -1;
+   int r = -1, err = ENOENT;
    pthread_mutex_lock(&lock);
    if (connect_gpu() == 0) {
       uint64_t in = surface_id, out[9] = {0};
@@ -662,6 +662,7 @@ herodrm_surface_import(uint32_t surface_id, struct herodrm_surface *info)
                 (unsigned)out[0], (unsigned long long)out[1], info->width, info->height,
                 info->bytes_per_row, info->pixel_format);
          } else {
+            err = EMFILE;
             in = out[0];
             call(SEL_FREE, &in, 1, NULL, 0);
          }
@@ -670,7 +671,24 @@ herodrm_surface_import(uint32_t surface_id, struct herodrm_surface *info)
       }
    }
    pthread_mutex_unlock(&lock);
-   return r < 0 ? fail(ENOENT) : r;
+   return r < 0 ? fail(err) : r;
+}
+
+/* Release the temporary stand-in fd once Mesa has imported the BO handle via drmPrimeFDToHandle. */
+EXPORT void
+herodrm_prime_release(int prime_fd)
+{
+   if (prime_fd < 0)
+      return;
+   pthread_mutex_lock(&lock);
+   for (int i = 0; i < MAX_PRIME; i++)
+      if (primes[i].handle && primes[i].fd == prime_fd) {
+         close(primes[i].fd);
+         primes[i].fd = -1;
+         primes[i].handle = 0;
+         break;
+      }
+   pthread_mutex_unlock(&lock);
 }
 
 /* Make the GPU's writes into an imported surface visible to the CPU and the display. */

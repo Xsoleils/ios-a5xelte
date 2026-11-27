@@ -16,6 +16,7 @@
 #include "state_tracker/st_cb_flush.h"
 #include "state_tracker/st_cb_texture.h"
 #include "util/os_time.h"       /* u_box_2d: util/box.h, already included by osmesa.c */
+#include "util/u_inlines.h"     /* pipe_resource_reference */
 
 extern int hero_hw_active(void);
 extern struct pipe_resource *hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned *h);
@@ -96,6 +97,8 @@ OSMesaSweetBlit(GLuint name, int is_texture, uint32_t surface_id, int flip, int 
       hero_stats[6] += 1;
       return 0;
    }
+   struct pipe_resource *dst_ref = NULL;
+   pipe_resource_reference(&dst_ref, dst);
 
    unsigned w = MIN2(src->width0, dw), h = MIN2(src->height0, dh);
    struct pipe_blit_info b;
@@ -105,9 +108,9 @@ OSMesaSweetBlit(GLuint name, int is_texture, uint32_t surface_id, int flip, int 
    b.src.format = src->format;
    /* Flip through the source box: u_blitter takes a negative source height. */
    u_box_2d(0, flip ? (int)h : 0, w, flip ? -(int)h : (int)h, &b.src.box);
-   b.dst.resource = dst;
+   b.dst.resource = dst_ref;
    b.dst.level = 0;
-   b.dst.format = dst->format;
+   b.dst.format = dst_ref->format;
    u_box_2d(0, 0, w, h, &b.dst.box);
    b.mask = PIPE_MASK_RGBA;
    b.filter = PIPE_TEX_FILTER_NEAREST;
@@ -116,6 +119,7 @@ OSMesaSweetBlit(GLuint name, int is_texture, uint32_t surface_id, int flip, int 
    st_finish(st);
    double t3 = os_time_get_nano() / 1e6;
    hero_hw_surface_sync(surface_id);
+   pipe_resource_reference(&dst_ref, NULL);
    double t4 = os_time_get_nano() / 1e6;
    hero_stats[0] += 1;
    hero_stats[2] += t2 - t1;

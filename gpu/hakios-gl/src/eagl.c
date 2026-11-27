@@ -634,18 +634,41 @@ image_of(struct eagl *e, GLuint texture)
 	return found ? &e->images[e->image_index[at]] : NULL;
 }
 
+static bool
+surface_id_in_use(uint32_t sid, const struct image *skip)
+{
+	for (unsigned c = 0; c < sizeof(contexts) / sizeof(contexts[0]); c++) {
+		struct eagl *ctx = contexts[c];
+
+		if (ctx == NULL) {
+			continue;
+		}
+		for (unsigned j = 0; j < ctx->image_count; j++) {
+			const struct image *other = &ctx->images[j];
+
+			if (other != skip && (other->shared || other->mirror != 0) &&
+			    IOSurfaceGetID(other->surface) == sid) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static void
 image_remove(struct eagl *e, struct image *image)
 {
 	unsigned i = (unsigned)(image - e->images), last = e->image_count - 1;
+	uint32_t sid = IOSurfaceGetID(image->surface);
+	bool shared_bo = image->shared || image->mirror != 0;
 	bool found;
 	int at;
 
 	if (image->mirror != 0) {
 		glDeleteTextures(1, &image->mirror);
 	}
-	if (image->shared || image->mirror != 0) {
-		hakios_gl_surface_forget(e->gl, IOSurfaceGetID(image->surface));
+	if (shared_bo && !surface_id_in_use(sid, image)) {
+		hakios_gl_surface_forget(e->gl, sid);
 	}
 	e->image_bytes -= image->bytes;
 	CFRelease(image->surface);
@@ -1413,6 +1436,8 @@ frame_begin(struct eagl *e)
 		}
 		glBindTexture(image->to, image->texture);
 		surface_to_texture(e, image);
+		e->image_counts.refills++;
+		e->image_counts.refill_bytes += IOSurfaceGetBytesPerRow(image->surface) * (size_t)image->height;
 	}
 	if (rebound) {
 		glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
@@ -1669,6 +1694,8 @@ my_glBindTexture(void *context, GLenum target, GLuint texture)
 		} else if (!image->target ? IOSurfaceGetSeed(image->surface) != image->seed || surface_changed(e, image) :
 		    image->wrapped && !image->painted && surface_changed(e, image)) {
 			surface_to_texture(e, image);
+			e->image_counts.refills++;
+			e->image_counts.refill_bytes += IOSurfaceGetBytesPerRow(image->surface) * (size_t)image->height;
 		}
 	}
 	EAGL_LEAVE(e, 0x30);
@@ -4471,9 +4498,26 @@ my_texImageIOSurface(id self, SEL selector, IOSurfaceRef surface, unsigned long 
 	eagl_enter(e, 0);
 	clear_now(e);
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-	if (target != GL_TEXTURE_2D || texture == 0 || (image = image_new(e, (GLuint)texture, surface)) == NULL) {
+	if (target != GL_TEXTURE_2D || texture == 0) {
 		say("hakios-gl: -texImageIOSurface: target %#lx, texture %d: not done\n", target, texture);
+		eagl_leave(e, 0x970);
 		return NO;
+	}
+	if ((image = image_new(e, (GLuint)texture, surface)) == NULL) {
+		/*
+		 * No room in the table even after letting go of what could be (image_room()): copy the
+		 * surface pixels into the texture once so it renders instead of staying incomplete black.
+		 */
+		struct image once = {
+			.texture = (GLuint)texture, .surface = surface, .to = (GLenum)target, .internal = (GLenum)internal,
+			.format = (GLenum)format, .type = (GLenum)type, .plane = plane, .invert = invert, .width = width,
+			.height = height, .alpha_first = false,
+		};
+
+		surface_to_texture(e, &once);
+		e->image_counts.untracked++;
+		eagl_leave(e, 0x970);
+		return YES;
 	}
 	image->to = (GLenum)target;
 	image->internal = (GLenum)internal;
@@ -4524,11 +4568,24 @@ my_attachImage(id self, SEL selector, unsigned long target, IOSurfaceRef surface
 	/* (Galaxy S7 port: and 'b3a8', see deep_to_bgra()) */
 	bool deep = pixels == 'b3a8' && IOSurfaceGetPlaneCount(surface) == 2;
 	if (target != GL_TEXTURE_2D || texture == 0 || (pixels != 'BGRA' && pixels != 0 && !deep) ||
-	    (!deep && (IOSurfaceGetBytesPerElement(surface) != 4 || IOSurfaceGetPlaneCount(surface) != 0)) ||
-	    (image = image_new(e, (GLuint)texture, surface)) == NULL) {
+	    (!deep && (IOSurfaceGetBytesPerElement(surface) != 4 || IOSurfaceGetPlaneCount(surface) != 0))) {
 		say("hakios-gl: -attachImage: target %#lx, texture %d, an IOSurface of '%.4s': not done\n", target, texture,
 		    (const char *)&(uint32_t){ __builtin_bswap32(pixels) });
+		eagl_leave(e, 0x970);
 		return NO;
+	}
+	if ((image = image_new(e, (GLuint)texture, surface)) == NULL) {
+		struct image once = {
+			.texture = (GLuint)texture, .surface = surface, .to = GL_TEXTURE_2D, .internal = GL_BGRA, .format = GL_BGRA,
+			.type = GL_UNSIGNED_BYTE, .invert = inverted, .alpha_first = pixels == 0, .deep = deep,
+			.width = (GLsizei)IOSurfaceGetWidth(surface), .height = (GLsizei)IOSurfaceGetHeight(surface),
+		};
+
+		surface_to_texture(e, &once);
+		e->image_counts.untracked++;
+		say("hakios-gl: -attachImage: texture %d: no room to follow its IOSurface; copied once\n", texture);
+		eagl_leave(e, 0x970);
+		return YES;
 	}
 	image->target = true;
 	image->to = GL_TEXTURE_2D;
@@ -4586,17 +4643,22 @@ my_dealloc(id self, SEL selector)
 				contexts[i] = NULL;
 			}
 		}
-		while (e->image_count != 0) {
-			image_remove(e, &e->images[e->image_count - 1]);
-		}
-		free(e->images);
-		free(e->image_index);
-		free(e->groups);
 		if (current == e) {
 			hakios_gl_make_current(NULL);
 			current = NULL;
 		}
+		/* Destroy the GL context first so its textures (including mirrors) go without touching any other current context. */
 		hakios_gl_destroy(e->gl);
+		for (unsigned i = 0; i < e->image_count; i++) {
+			struct image *img = &e->images[i];
+			if ((img->shared || img->mirror != 0) && !surface_id_in_use(IOSurfaceGetID(img->surface), NULL)) {
+				hakios_gl_surface_forget(NULL, IOSurfaceGetID(img->surface));
+			}
+			CFRelease(img->surface);
+		}
+		free(e->images);
+		free(e->image_index);
+		free(e->groups);
 		free(e);
 	}
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);

@@ -4,6 +4,7 @@
  * (gpu/mesa/herodrm.c) instead of softpipe. HERO_GPU=0 keeps softpipe;
  * so does a kernel without HeroGPU.
  */
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@ struct herodrm_surface {
    uint64_t size;
 };
 int herodrm_surface_import(uint32_t surface_id, struct herodrm_surface *info);
+void herodrm_prime_release(int prime_fd);
 int herodrm_bo_sync(uint32_t handle);
 
 static struct pipe_screen *hero_screen;
@@ -168,12 +170,17 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
    if (fd < 0 || sb.planes > 1 || (sb.bytes_per_row & 63) ||
        !(sb.pixel_format == 0x42475241 /* BGRA */ ||
          (sb.pixel_format == 0 && sb.bytes_per_row >= sb.width * 4 && sb.bytes_per_row < sb.width * 8))) {
+      int import_err = errno;
       if (dbg)
-         fprintf(stderr, "hero_hw: surface %u not usable by the GPU (import %d, planes %u fmt %08x, %ux%u bpr %u)\n",
-                 surface_id, fd, sb.planes, sb.pixel_format, sb.width, sb.height, sb.bytes_per_row);
-      if (fd >= 0)
+         fprintf(stderr, "hero_hw: surface %u not usable by the GPU (import %d errno %d, planes %u fmt %08x, %ux%u bpr %u)\n",
+                 surface_id, fd, import_err, sb.planes, sb.pixel_format, sb.width, sb.height, sb.bytes_per_row);
+      if (fd >= 0) {
+         herodrm_prime_release(fd);
          drmCloseBufferHandle(-1, sb.handle);
-      refused_add(surface_id);
+      }
+      /* Do not permanently blacklist surfaces on transient FD/memory exhaustion. */
+      if (fd >= 0 || (import_err != EMFILE && import_err != ENOMEM))
+         refused_add(surface_id);
       goto out;
    }
    struct pipe_resource templ;
@@ -197,6 +204,8 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
    wh.size = sb.size;
    wh.modifier = 0;                      /* DRM_FORMAT_MOD_LINEAR */
    res = hero_screen->resource_from_handle(hero_screen, &templ, &wh, PIPE_HANDLE_USAGE_FRAMEBUFFER_WRITE);
+   /* Mesa has already resolved the handle via drmPrimeFDToHandle; release the temporary stand-in fd now. */
+   herodrm_prime_release(fd);
    if (!res) {
       if (dbg)
          fprintf(stderr, "hero_hw: resource_from_handle failed for surface %u (%ux%u bpr %u)\n", surface_id, sb.width,
