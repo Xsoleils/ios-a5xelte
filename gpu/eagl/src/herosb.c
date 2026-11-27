@@ -8,7 +8,9 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #define DROP_DIR "/private/var/herolte/"
@@ -106,14 +108,60 @@ says_yes(id self, SEL cmd)
 
 /*
  * ...but told type 2, UIKit in SpringBoard asks each provider class in turn, none takes a 750x1334 screen and it ends on
- * the red rdar:45025538 fallback. The plain phone's class takes any screen here, and is put in where the fallback
- * still reaches the status bar.
+ * the red rdar:45025538 fallback. Returning the abstract base class _UIStatusBarVisualProvider_Phone crashed SpringBoard;
+ * pick a concrete visual provider subclass matching the active framebuffer geometry (and publish it via
+ * UIStatusBarVisualProviderClassName in global defaults, as Scion does, so apps also avoid the red fallback strip).
  */
+static const char *status_bar_class_name = "_UIStatusBarVisualProvider_LegacyPhone";
+
+static long
+sb_boot_arg(const char *args, const char *name)
+{
+   size_t len = strlen(name);
+   for (const char *at = args; (at = strstr(at, name)) != NULL; at += len) {
+      if ((at == args || at[-1] == ' ') && at[len] == '=')
+         return strtol(at + len + 1, NULL, 0);
+   }
+   return -1;
+}
+
+static void
+pick_status_bar_class(void)
+{
+   char args[1024] = "";
+   size_t size = sizeof(args) - 1;
+   if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0)
+      args[0] = 0;
+   long scaled = sb_boot_arg(args, "sweetfb_scale");
+   long w = sb_boot_arg(args, "sweetfb_lw");
+   long h = sb_boot_arg(args, "sweetfb_lh");
+   if (scaled > 0 && w == 828 && h == 1792)
+      status_bar_class_name = "_UIStatusBarVisualProvider_Split828";
+   else if (scaled > 0 && w == 1242 && h == 2208)
+      status_bar_class_name = "_UIStatusBarVisualProvider_Split1242";
+   else if (scaled > 0 && w == 1125 && h == 2436)
+      status_bar_class_name = "_UIStatusBarVisualProvider_Split1125";
+   else
+      status_bar_class_name = "_UIStatusBarVisualProvider_LegacyPhone";
+}
+
+static Class
+concrete_status_bar_class(void)
+{
+   Class cls = objc_getClass(status_bar_class_name);
+   if (!cls)
+      cls = objc_getClass("_UIStatusBarVisualProvider_LegacyPhone");
+   if (!cls)
+      cls = objc_getClass("_UIStatusBarVisualProvider_Split828");
+   return cls;
+}
+
 static Class
 phone_takes_it(id self, SEL cmd, id screen, id info)
 {
    status_bar_asked++;
-   return objc_getClass("_UIStatusBarVisualProvider_Phone");
+   Class cls = concrete_status_bar_class();
+   return cls ? cls : objc_getClass("_UIStatusBarVisualProvider_Fallback");
 }
 
 static void (*set_provider_was)(id, SEL, Class);
@@ -122,8 +170,11 @@ static void
 set_provider(id self, SEL cmd, Class provider)
 {
    if (provider == objc_getClass("_UIStatusBarVisualProvider_Fallback")) {
-      status_bar_replaced++;
-      provider = objc_getClass("_UIStatusBarVisualProvider_Phone");
+      Class concrete = concrete_status_bar_class();
+      if (concrete) {
+         status_bar_replaced++;
+         provider = concrete;
+      }
    }
    set_provider_was(self, cmd, provider);
 }
@@ -131,7 +182,15 @@ set_provider(id self, SEL cmd, Class provider)
 static void
 keep_status_bar(void)
 {
-   static const char *const providers[] = { "_UIStatusBarVisualProvider_iOS", "_UIStatusBarVisualProvider_Phone",
+   pick_status_bar_class();
+   CFStringRef key = CFSTR("UIStatusBarVisualProviderClassName");
+   CFStringRef val = CFStringCreateWithCString(NULL, status_bar_class_name, kCFStringEncodingUTF8);
+   if (val) {
+      CFPreferencesSetValue(key, val, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+      CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+      CFRelease(val);
+   }
+   static const char *const providers[] = { "_UIStatusBarVisualProvider_iOS", "_UIStatusBarVisualProvider_Split",
       "_UIStatusBarVisualProvider_Fallback" };
    SEL pick = sel_registerName("visualProviderSubclassForScreen:visualProviderInfo:");
    for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); i++) {
@@ -148,6 +207,7 @@ keep_status_bar(void)
       set_provider_was = (void (*)(id, SEL, Class))method_setImplementation(setter, (IMP)set_provider);
       status_bar_kept += 10;
    }
+   herodrm_log("herosb: status bar provider set to %s (hooks %d)", status_bar_class_name, status_bar_kept);
 }
 
 static void
@@ -216,15 +276,78 @@ raise_frame_rates(void)
       fluid_set_range_was ? "yes" : "NO", animation_set_range_was ? "yes" : "NO");
 }
 
+/*
+ * Daily-use SpringBoard hooks (adapted from Scion's inject_sb.c using runtime method lookup, no DSC offsets):
+ * 1) App snapshots saved as JPEG (opaque) or PNG (translucent) instead of ATX/ASTC, avoiding multi-second CPU
+ *    ASTC encoding stalls, backgrounding watchdog kills, and CPU ASTC decode in the app switcher.
+ *    DROP_DIR snapshots.astc leaves Apple's default format.
+ * 2) Lock-screen long-press poster switcher disabled so an accidental long press does not open a stuck black screen.
+ *    DROP_DIR poster_switcher.on restores it.
+ */
+#define SNAPSHOT_FORMAT_PNG  0
+#define SNAPSHOT_FORMAT_JPEG 3
+
+static bool snapshot_hooked, poster_hooked;
+
+static long
+snapshot_output_format(id self, SEL cmd, id snapshot)
+{
+   (void)self;
+   (void)cmd;
+   SEL opaque = sel_registerName("isImageOpaque");
+   if (snapshot != nil && class_getInstanceMethod(object_getClass(snapshot), opaque) != NULL &&
+       ((BOOL (*)(id, SEL))objc_msgSend)(snapshot, opaque)) {
+      return SNAPSHOT_FORMAT_JPEG;
+   }
+   return SNAPSHOT_FORMAT_PNG;
+}
+
+static BOOL
+poster_switcher_allowed(id self, SEL cmd, id *explanation)
+{
+   (void)self;
+   (void)cmd;
+   if (explanation != NULL)
+      *explanation = (id)CFSTR("poster switcher disabled on herolte");
+   return NO;
+}
+
+static void
+install_daily_hooks(void *unused)
+{
+   (void)unused;
+   if (!snapshot_hooked && access(DROP_DIR "snapshots.astc", F_OK) != 0) {
+      Class cls = objc_getClass("XBApplicationSnapshotManifestImpl");
+      Method m = cls ? class_getClassMethod(cls, sel_registerName("_outputFormatForSnapshot:")) : NULL;
+      if (m) {
+         method_setImplementation(m, (IMP)snapshot_output_format);
+         snapshot_hooked = true;
+         herodrm_log("herosb: app snapshots switched to JPEG/PNG (no ASTC stall)");
+      }
+   }
+   if (!poster_hooked && access(DROP_DIR "poster_switcher.on", F_OK) != 0) {
+      Class cls = objc_getClass("SBMainDisplayPolicyAggregator");
+      Method m = cls ? class_getInstanceMethod(cls, sel_registerName("_allowsCapabilityPosterSwitcherWithExplanation:")) : NULL;
+      if (m) {
+         method_setImplementation(m, (IMP)poster_switcher_allowed);
+         poster_hooked = true;
+         herodrm_log("herosb: lock screen poster switcher disabled");
+      }
+   }
+}
+
 static void
 report_ranges(void *unused)
 {
-   herodrm_log("herosb: %u frame rate ranges raised to 60 so far", ranges_raised);
+   herodrm_log("herosb: %u frame rate ranges raised to 60 so far (snapshots=%d poster_off=%d)",
+      ranges_raised, snapshot_hooked, poster_hooked);
 }
 
 __attribute__((constructor)) static void
 herosb_start(void)
 {
+   install_daily_hooks(NULL);
+   dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, install_daily_hooks);
    if (access(DROP_DIR "fps.off", F_OK) != 0) {
       raise_frame_rates();
       dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, report_ranges);
