@@ -240,6 +240,8 @@ struct image {
 	GLenum to, internal, format, type;
 	uint32_t plane, seed;
 	GLsizei width, height;
+	unsigned used;                  /* the frame it was last bound or made in (image_evict(): least recently used goes first) */
+	size_t bytes;                   /* its surface's size (what the table holds alive: IMAGE_BYTES) */
 };
 
 struct eagl {
@@ -247,8 +249,16 @@ struct eagl {
 	id object;                      /* the EAGLContext */
 	struct hakios_gl *gl;
 	unsigned long api;
-	struct image images[256];
-	unsigned image_count;
+	struct image *images;           /* the textures that stand for IOSurfaces (image_new()), image_room of them made room for */
+	unsigned image_count, image_room, image_most;
+	int32_t *image_index;           /* ... and where each is, by texture name: open addressing (image_slot()) */
+	unsigned index_room, index_taken;       /* (taken: entries and tombstones) */
+	uint64_t image_bytes;           /* the sizes of their surfaces, together */
+	struct image_counts {           /* what has happened to the table since the last line about it (image_report()) */
+		unsigned made, deleted, released, respecified, evicted, untracked, refills;
+		uint64_t refill_bytes;
+	} image_counts;
+	uint64_t image_said;            /* when that line was written (now_us()) */
 	GLuint framebuffer;             /* the one bound */
 	GLuint colour;                  /* ... and the texture that is its colour attachment (0: none, or no texture) */
 	GLuint reader;                  /* a framebuffer of ours, to read a texture back */
@@ -545,38 +555,112 @@ summary(struct eagl *e)
 
 /* ---- IOSurfaces ----------------------------------------------------------------------------------- */
 
-static struct image *
-image_of(struct eagl *e, GLuint texture)
+/*
+ * Dynamic IOSurface texture table with open-addressed hash lookup, LRU eviction and periodic orphan
+ * sweep (ported from Scion's eagl.c and wired to hakios_gl_surface_forget() for Mali-T880 HeroGPU BOs).
+ * Previously a fixed 256-entry table rejected new IOSurfaces once full, leaving icons and text labels
+ * as solid black rectangles during daily use.
+ */
+#define IMAGES_FIRST    256
+#define IMAGES_MOST     4096
+#define IMAGE_BYTES     (384ull << 20)  /* Galaxy S7 (~3 GiB RAM): cap retained IOSurface bytes */
+#define IMAGE_SWEEP_US  5000000ull
+#define INDEX_EMPTY     (-1)
+#define INDEX_GONE      (-2)
+
+static uint64_t image_bytes_most = IMAGE_BYTES;        /* boot-arg glsurfaces_mb=N */
+static unsigned images_most = IMAGES_MOST;              /* boot-arg glsurfaces=N (at least 16) */
+
+static int
+image_slot(const struct eagl *e, GLuint texture, bool *found)
 {
-	for (unsigned i = 0; i < e->image_count; i++) {
-		if (e->images[i].texture == texture) {
-			return &e->images[i];
+	unsigned mask = e->index_room - 1, at = (texture * 2654435761u) & mask;
+	int first_gone = -1;
+
+	*found = false;
+	if (e->index_room == 0) {
+		return -1;
+	}
+	for (unsigned probes = 0; probes < e->index_room; probes++, at = (at + 1) & mask) {
+		int32_t i = e->image_index[at];
+
+		if (i == INDEX_EMPTY) {
+			return first_gone >= 0 ? first_gone : (int)at;
+		}
+		if (i == INDEX_GONE) {
+			if (first_gone < 0) {
+				first_gone = (int)at;
+			}
+		} else if (e->images[i].texture == texture) {
+			*found = true;
+			return (int)at;
 		}
 	}
-	return NULL;
+	return first_gone;
+}
+
+static bool
+image_index_make(struct eagl *e, unsigned room)
+{
+	int32_t *index = malloc(room * sizeof(*index));
+	bool found;
+
+	if (index == NULL) {
+		return false;
+	}
+	for (unsigned at = 0; at < room; at++) {
+		index[at] = INDEX_EMPTY;
+	}
+	free(e->image_index);
+	e->image_index = index;
+	e->index_room = room;
+	e->index_taken = e->image_count;
+	for (unsigned i = 0; i < e->image_count; i++) {
+		index[image_slot(e, e->images[i].texture, &found)] = (int32_t)i;
+	}
+	return true;
 }
 
 static struct image *
-image_new(struct eagl *e, GLuint texture, IOSurfaceRef surface)
+image_of(struct eagl *e, GLuint texture)
 {
-	struct image *image = image_of(e, texture);
+	bool found;
+	int at;
 
-	if (image == NULL) {
-		if (e->image_count == sizeof(e->images) / sizeof(e->images[0])) {
-			say("hakios-gl: more textures with IOSurfaces than there is room for\n");
-			return NULL;
-		}
-		image = &e->images[e->image_count++];
-	} else {
-		if (image->mirror != 0) {
-			glDeleteTextures(1, &image->mirror);
-		}
-		CFRelease(image->surface);
+	if (e->image_count == 0) {
+		return NULL;
 	}
-	memset(image, 0, sizeof(*image));
-	image->texture = texture;
-	image->surface = (IOSurfaceRef)CFRetain(surface);
-	return image;
+	at = image_slot(e, texture, &found);
+	return found ? &e->images[e->image_index[at]] : NULL;
+}
+
+static void
+image_remove(struct eagl *e, struct image *image)
+{
+	unsigned i = (unsigned)(image - e->images), last = e->image_count - 1;
+	bool found;
+	int at;
+
+	if (image->mirror != 0) {
+		glDeleteTextures(1, &image->mirror);
+	}
+	if (image->shared || image->mirror != 0) {
+		hakios_gl_surface_forget(e->gl, IOSurfaceGetID(image->surface));
+	}
+	e->image_bytes -= image->bytes;
+	CFRelease(image->surface);
+	at = image_slot(e, image->texture, &found);
+	if (found) {
+		e->image_index[at] = INDEX_GONE;
+	}
+	if (i != last) {
+		e->images[i] = e->images[last];
+		at = image_slot(e, e->images[i].texture, &found);
+		if (found) {
+			e->image_index[at] = (int32_t)i;
+		}
+	}
+	e->image_count--;
 }
 
 static void
@@ -585,12 +669,176 @@ image_forget(struct eagl *e, GLuint texture)
 	struct image *image = image_of(e, texture);
 
 	if (image != NULL) {
-		if (image->mirror != 0) {
-			glDeleteTextures(1, &image->mirror);
-		}
-		CFRelease(image->surface);
-		*image = e->images[--e->image_count];
+		image_remove(e, image);
+		e->image_counts.deleted++;
 	}
+}
+
+static bool
+image_orphaned(const struct image *image)
+{
+	return CFGetRetainCount(image->surface) <= 1;
+}
+
+static bool
+image_idle(const struct eagl *e, const struct image *image)
+{
+	if (image->texture == e->colour || image->used == e->frames + 1) {
+		return false;
+	}
+	for (unsigned unit = 0; unit < sizeof(e->bound) / sizeof(e->bound[0]); unit++) {
+		if (e->bound[unit] == image->texture) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool
+image_evict(struct eagl *e)
+{
+	struct image *best = NULL;
+	unsigned best_rank = 3;
+
+	for (unsigned i = 0; i < e->image_count; i++) {
+		struct image *image = &e->images[i];
+		unsigned rank;
+
+		if (!image_idle(e, image)) {
+			continue;
+		}
+		rank = image_orphaned(image) ? 0 : !image->target ? 1 : e->frames - image->used >= 60 ? 2 : 3;
+		if (rank < best_rank || (rank == best_rank && best != NULL && image->used < best->used)) {
+			best = image;
+			best_rank = rank;
+		}
+	}
+	if (best == NULL || best_rank == 3) {
+		return false;
+	}
+	if (best_rank == 0) {
+		e->image_counts.released++;
+	} else {
+		e->image_counts.evicted++;
+	}
+	image_remove(e, best);
+	return true;
+}
+
+static bool
+image_room(struct eagl *e, size_t bytes)
+{
+	while (e->image_count != 0 && (e->image_count >= images_most || e->image_bytes + bytes > image_bytes_most)) {
+		if (!image_evict(e)) {
+			return false;
+		}
+	}
+	if (e->image_count == e->image_room) {
+		unsigned room = e->image_room == 0 ? IMAGES_FIRST : 2 * e->image_room;
+		struct image *images;
+
+		if (room > images_most) {
+			room = images_most;
+		}
+		if (room <= e->image_room || (images = realloc(e->images, room * sizeof(*images))) == NULL) {
+			return false;
+		}
+		e->images = images;
+		e->image_room = room;
+	}
+	if (2 * (e->index_taken + 1) > e->index_room) {
+		unsigned room = 2 * IMAGES_FIRST;
+
+		while (room < 4 * e->image_room) {
+			room *= 2;
+		}
+		if (!image_index_make(e, room)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static struct image *
+image_new(struct eagl *e, GLuint texture, IOSurfaceRef surface)
+{
+	struct image *image = image_of(e, texture);
+	size_t bytes = IOSurfaceGetAllocSize(surface);
+	bool found;
+	int at;
+
+	if (image != NULL) {
+		image_remove(e, image);
+	}
+	if (!image_room(e, bytes)) {
+		say("hakios-gl: more textures with IOSurfaces than there is room for (%u, %llu MB of surfaces), "
+		    "and none can be let go of: texture %u\n", e->image_count, e->image_bytes >> 20, texture);
+		return NULL;
+	}
+	at = image_slot(e, texture, &found);
+	if (at < 0) {
+		return NULL;
+	}
+	if (e->image_index[at] == INDEX_EMPTY) {
+		e->index_taken++;
+	}
+	e->image_index[at] = (int32_t)e->image_count;
+	image = &e->images[e->image_count++];
+	e->image_counts.made++;
+	if (e->image_count > e->image_most) {
+		e->image_most = e->image_count;
+	}
+	memset(image, 0, sizeof(*image));
+	image->texture = texture;
+	image->surface = (IOSurfaceRef)CFRetain(surface);
+	image->bytes = bytes;
+	image->used = e->frames + 1;
+	e->image_bytes += bytes;
+	return image;
+}
+
+static void
+image_respecified(struct eagl *e, GLenum target, GLint level)
+{
+	struct image *image;
+
+	if (target == GL_TEXTURE_2D && level == 0 && e->unit < sizeof(e->bound) / sizeof(e->bound[0]) &&
+	    e->bound[e->unit] != 0 && (image = image_of(e, e->bound[e->unit])) != NULL) {
+		image_remove(e, image);
+		e->image_counts.respecified++;
+	}
+}
+
+static void
+image_report(struct eagl *e)
+{
+	uint64_t now = now_us(), span;
+	struct image_counts *c = &e->image_counts;
+
+	if (now - e->image_said < IMAGE_SWEEP_US) {
+		return;
+	}
+	for (unsigned i = 0; i < e->image_count;) {
+		if (image_orphaned(&e->images[i]) && image_idle(e, &e->images[i])) {
+			image_remove(e, &e->images[i]);
+			c->released++;
+		} else {
+			i++;
+		}
+	}
+	span = e->image_said == 0 ? IMAGE_SWEEP_US : now - e->image_said;
+	e->image_said = now;
+	if (c->made == 0 && c->deleted == 0 && c->released == 0 && c->respecified == 0 && c->evicted == 0 &&
+	    c->untracked == 0 && c->refills == 0) {
+		return;
+	}
+	say("hakios-gl: IOSurface textures: %u in use (at most %u, room for %u of %u), %llu MB of surfaces held (of %llu); "
+	    "in %llu s: %u new, %u deleted, %u let go (surface released), %u given other pixels, %u evicted, "
+	    "%u copied once (no room); %u refilled (%llu.%llu a second, %llu KB)\n", e->image_count, e->image_most,
+	    e->image_room, images_most, e->image_bytes >> 20, image_bytes_most >> 20, (span + 500000) / 1000000, c->made,
+	    c->deleted, c->released, c->respecified, c->evicted, c->untracked, c->refills,
+	    c->refills * 1000000ull / span, c->refills * 10000000ull / span % 10, c->refill_bytes >> 10);
+	memset(c, 0, sizeof(*c));
 }
 
 /* Apple's OpenGL ES takes blue-first pixels into a texture called GL_RGBA; everybody else's calls the texture so too. */
@@ -1291,6 +1539,7 @@ frame_end(struct eagl *e, bool finished)
 		summary(e);
 	}
 	census_report();
+	image_report(e);
 	if (e->frames == 600 && e->errors == 0) {
 		check_errors = 0;
 	}
@@ -1352,6 +1601,7 @@ drawing(struct eagl *e)
 		}
 	}
 	if (e->framebuffer != 0 && e->colour != 0 && (image = image_of(e, e->colour)) != NULL && image->target) {
+		image->used = e->frames + 1;
 		image->drawn = image->painted = true;
 		if (frame_lines && image->width >= 1000 && image->height >= 2000) {
 			/* the display's picture (a surface of its size): where this frame first draws into it */
@@ -1411,6 +1661,7 @@ my_glBindTexture(void *context, GLenum target, GLuint texture)
 		e->bound[e->unit] = texture;
 	}
 	if (texture != 0 && e->image_count != 0 && (image = image_of(e, texture)) != NULL) {
+		image->used = e->frames + 1;
 		if (image->shared) {
 			if (!image->target) {
 				shared_picture_fresh(e, image);
@@ -3628,6 +3879,7 @@ my_glTexImage2D(void *context, GLenum target, GLint level, GLint internal, GLsiz
 		}
 	}
 	clear_now(e);
+	image_respecified(e, target, level);
 	if (target == GL_TEXTURE_2D && e->unit < 8) {
 		group_forget(e, e->bound[e->unit]);
 	}
@@ -3780,6 +4032,7 @@ my_glCompressedTexImage2D(void *context, GLenum target, GLint level, GLenum inte
 	if (told < 40) {
 		(void)glGetError();             /* so that what is left behind is this call's own */
 	}
+	image_respecified(e, target, level);
 	glCompressedTexImage2D(target, level, internal, width, height, border, size, data);
 	/*
 	 * A format the driver has not got is refused here, and then the texture stays undefined and
@@ -4333,6 +4586,12 @@ my_dealloc(id self, SEL selector)
 				contexts[i] = NULL;
 			}
 		}
+		while (e->image_count != 0) {
+			image_remove(e, &e->images[e->image_count - 1]);
+		}
+		free(e->images);
+		free(e->image_index);
+		free(e->groups);
 		if (current == e) {
 			hakios_gl_make_current(NULL);
 			current = NULL;
@@ -4480,6 +4739,14 @@ install(void)
 		share_surfaces = strstr(arguments, "glcopy=1") == NULL;
 		blit_targets = strstr(arguments, "glblit=0") == NULL;
 		sync_frames = strstr(arguments, "glsync=0") == NULL;
+		if ((argument = strstr(arguments, "glsurfaces=")) != NULL) {
+			unsigned n = (unsigned)strtoul(argument + 11, NULL, 10);
+			images_most = n < 16 ? 16 : n;
+		}
+		if ((argument = strstr(arguments, "glsurfaces_mb=")) != NULL) {
+			uint64_t mb = strtoull(argument + 14, NULL, 10);
+			image_bytes_most = (mb < 16 ? 16 : mb) << 20;
+		}
 		if (strstr(arguments, "glwait=0") != NULL || (strstr(arguments, "glwait=1") == NULL && display_waits())) {
 			wait_for_frames = 0;
 		}

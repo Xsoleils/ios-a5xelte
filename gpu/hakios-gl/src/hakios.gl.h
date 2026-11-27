@@ -23,6 +23,9 @@ int hakios_gl_surface_texture(struct hakios_gl *gl, uint32_t surface);
 /* (Galaxy S7 port) The GPU has drawn into that surface's memory: wait for it, and make it visible to the CPU and the display. */
 void hakios_gl_surface_written(struct hakios_gl *gl, uint32_t surface);
 
+/* (Galaxy S7 port) Release the GPU-side mapping cached for an IOSurface when its texture is forgotten or evicted. */
+void hakios_gl_surface_forget(struct hakios_gl *gl, uint32_t surface);
+
 /*
  * CoreAnimation draws a layer's pixels with one of ninety "functions" (a fragment shader each); these
  * are the names its Metal renderer has for them, four characters a function, in their order.

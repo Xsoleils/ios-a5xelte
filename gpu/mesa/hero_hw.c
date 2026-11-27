@@ -4,6 +4,7 @@
  * (gpu/mesa/herodrm.c) instead of softpipe. HERO_GPU=0 keeps softpipe;
  * so does a kernel without HeroGPU.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -92,11 +93,13 @@ static struct {
    uint32_t id, handle;
    int opaque;
    unsigned w, h;
+   uint64_t last_used;
    struct pipe_resource *res;
 } surfs[MAX_SURF];
+static uint64_t surf_clock;
 #define MAX_REFUSED 256
 static uint32_t refused[MAX_REFUSED];
-static int nrefused;
+static int nrefused, refused_next;
 static pthread_mutex_t surf_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int
@@ -108,11 +111,25 @@ refused_has(uint32_t id)
    return 0;
 }
 
+static void
+refused_add(uint32_t id)
+{
+   if (refused_has(id))
+      return;
+   if (nrefused < MAX_REFUSED) {
+      refused[nrefused++] = id;
+   } else {
+      refused[refused_next] = id;
+      refused_next = (refused_next + 1) % MAX_REFUSED;
+   }
+}
+
 struct pipe_resource *
 hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned *h)
 {
    struct pipe_resource *res = NULL;
-   int free_slot = -1;
+   int free_slot = -1, lru_slot = -1;
+   uint64_t lru_time = UINT64_MAX;
    const int dbg = getenv("EAGL_SHIM_DEBUG") != NULL;
 
    if (!hero_screen)
@@ -120,15 +137,29 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
    pthread_mutex_lock(&surf_lock);
    for (int i = 0; i < MAX_SURF; i++) {
       if (surfs[i].res && surfs[i].id == surface_id && surfs[i].opaque == opaque) {
+         surfs[i].last_used = ++surf_clock;
          res = surfs[i].res;
          *w = surfs[i].w;
          *h = surfs[i].h;
          goto out;
       }
-      if (!surfs[i].res && free_slot < 0)
-         free_slot = i;
+      if (!surfs[i].res) {
+         if (free_slot < 0)
+            free_slot = i;
+      } else if (surfs[i].last_used < lru_time) {
+         lru_time = surfs[i].last_used;
+         lru_slot = i;
+      }
    }
-   if (free_slot < 0 || refused_has(surface_id))
+   if (refused_has(surface_id))
+      goto out;
+   if (free_slot < 0 && lru_slot >= 0) {
+      /* Evict least-recently-used IOSurface BO when table is full so long sessions never stall */
+      pipe_resource_reference(&surfs[lru_slot].res, NULL);
+      memset(&surfs[lru_slot], 0, sizeof(surfs[lru_slot]));
+      free_slot = lru_slot;
+   }
+   if (free_slot < 0)
       goto out;
 
    struct herodrm_surface sb;
@@ -142,8 +173,7 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
                  surface_id, fd, sb.planes, sb.pixel_format, sb.width, sb.height, sb.bytes_per_row);
       if (fd >= 0)
          drmCloseBufferHandle(-1, sb.handle);
-      if (nrefused < MAX_REFUSED)
-         refused[nrefused++] = surface_id;
+      refused_add(surface_id);
       goto out;
    }
    struct pipe_resource templ;
@@ -172,8 +202,7 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
          fprintf(stderr, "hero_hw: resource_from_handle failed for surface %u (%ux%u bpr %u)\n", surface_id, sb.width,
                  sb.height, sb.bytes_per_row);
       drmCloseBufferHandle(-1, sb.handle);
-      if (nrefused < MAX_REFUSED)
-         refused[nrefused++] = surface_id;
+      refused_add(surface_id);
       goto out;
    }
    surfs[free_slot].id = surface_id;
@@ -181,6 +210,7 @@ hero_hw_surface_resource(uint32_t surface_id, int opaque, unsigned *w, unsigned 
    surfs[free_slot].opaque = opaque;
    surfs[free_slot].w = sb.width;
    surfs[free_slot].h = sb.height;
+   surfs[free_slot].last_used = ++surf_clock;
    surfs[free_slot].res = res;
    *w = sb.width;
    *h = sb.height;
