@@ -36,6 +36,9 @@ jobs:
             if [ "$exe" = "HeroStore" ] && [ -f apps/herostore-catalog.json ]; then
               cp apps/herostore-catalog.json "$app/catalog.json"
             fi
+            for ic in "$dir"/AppIcon*.png; do
+              [ -f "$ic" ] && cp "$ic" "$app/"
+            done
             codesign -s - -f --entitlements apps/entitlements.plist "$app"
             codesign -d --entitlements - "$app"
             file "$app/$exe"

@@ -12,7 +12,7 @@ private let kStatusFile = kQueueDir + "/status.txt"
 private let kPowerFile = kQueueDir + "/power.txt"
 private let kAppMark = ".herolte-app"
 private let kHeroUserAgent = "AltStore/2.1 (iPhone; iOS 16.7.16)"
-private let kSourcesDefaultsKey = "herostore.sources.v2"
+private let kSourcesDefaultsKey = "herostore.sources.v3"
 
 private let kCuratedFallbackJSON = """
 {
@@ -23,9 +23,10 @@ private let kCuratedFallbackJSON = """
       "name": "Delta",
       "bundleIdentifier": "com.rileytestut.Delta",
       "developerName": "Riley Testut",
-      "subtitle": "Retro oyun konsolu emulatorsu (NES, SNES, GBA, NDS, N64)",
+      "subtitle": "Retro oyun konsolu emulatoru (NES, SNES, GBA, NDS, N64)",
       "localizedDescription": "Nintendo DS, GBA, SNES, NES ve N64 oyunlarini iOS uzerinde calistiran acik kaynak emulator.",
       "category": "games",
+      "iconURL": "https://cdn.altstore.io/file/altstore/images/delta/Delta4.png",
       "version": "2.0.1",
       "downloadURL": "https://cdn.altstore.io/file/altstore/apps/delta/2_0_1.ipa",
       "size": 207457043
@@ -37,6 +38,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "Pano gecmisi yoneticisi",
       "localizedDescription": "Kopyaladiginiz metinleri ve baglantilari kaydeden acik kaynak pano yoneticisi.",
       "category": "utilities",
+      "iconURL": "https://user-images.githubusercontent.com/705880/63391981-5326f800-c37a-11e9-99d8-760fd06bb601.png",
       "version": "1.1",
       "downloadURL": "https://cdn.altstore.io/file/altstore/apps/clip/1_1.ipa",
       "size": 578213
@@ -48,6 +50,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "Alpine Linux kabugu ve paket yoneticisi",
       "localizedDescription": "iOS icinde calisan Alpine Linux terminali (apk ile Python, vim, ssh, git kurulabilir).",
       "category": "developer",
+      "iconURL": "https://ish.app/assets/icon-full.png",
       "version": "1.3.2",
       "downloadURL": "https://github.com/ish-app/ish/releases/download/builds/813/iSH.ipa",
       "size": 4602446
@@ -59,6 +62,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "JIT gerektirmeyen QEMU sanal makinesi",
       "localizedDescription": "iOS 16 uzerinde JIT gerekmeden Linux ve hafif isletim sistemleri calistiran UTM Slow Edition.",
       "category": "utilities",
+      "iconURL": "https://alt.getutm.app/icon.png",
       "version": "5.0.9",
       "downloadURL": "https://github.com/utmapp/UTM/releases/download/v5.0.9-2/UTM-SE.ipa",
       "size": 237418770
@@ -67,9 +71,10 @@ private let kCuratedFallbackJSON = """
       "name": "RetroArch",
       "bundleIdentifier": "com.libretro.RetroArch",
       "developerName": "Libretro",
-      "subtitle": "Coklu retro konsol emulatorsu",
+      "subtitle": "Coklu retro konsol emulatoru",
       "localizedDescription": "Libretro cekirdekleri ile onlarca klasik konsolu destekleyen acik kaynak emulator.",
       "category": "games",
+      "iconURL": "https://i.imgur.com/pqgVB0v.png",
       "version": "1.19.1",
       "downloadURL": "https://buildbot.libretro.com/stable/1.19.1/apple/ios-arm64/RetroArch.ipa",
       "size": 337819512
@@ -81,6 +86,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "iOS icin yerel BitTorrent istemcisi",
       "localizedDescription": "Magnet baglantilari ve .torrent dosyalarini dogrudan indiren acik kaynak BitTorrent istemcisi.",
       "category": "utilities",
+      "iconURL": "https://i.imgur.com/C3KwMP5.png",
       "version": "2.0.14",
       "downloadURL": "https://github.com/XITRIX/iTorrent/releases/download/v2.0.14-1/iTorrent.ipa",
       "size": 7027297
@@ -92,6 +98,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "SwiftUI ile iOS 4 deneyimi",
       "localizedDescription": "Klasik iOS 4 arayuzunu ve uygulamalarini birebir canlandiran acik kaynak proje.",
       "category": "entertainment",
+      "iconURL": "https://raw.githubusercontent.com/zzanehip/The-OldOS-Project/master/OldOS/OldOS/Assets.xcassets/AppIcon.appiconset/1024.png",
       "version": "1.0",
       "downloadURL": "https://github.com/zzanehip/The-OldOS-Project/releases/download/1.0_18/OldOS.ipa",
       "size": 88173533
@@ -103,6 +110,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "Etkinlik geri sayim araci",
       "localizedDescription": "Onemli tarihler icin sade geri sayim ve hatirlatici uygulamasi.",
       "category": "utilities",
+      "iconURL": "https://github.com/neoarz/Countdown-App/raw/main/Assets/CountdownLogo.jpg",
       "version": "1.6",
       "downloadURL": "https://github.com/neoarz/Countdown-App/releases/download/1.6/Countdown.ipa",
       "size": 715711
@@ -111,7 +119,7 @@ private let kCuratedFallbackJSON = """
       "name": "iDOS 2",
       "bundleIdentifier": "com.litchie.idos2",
       "developerName": "Chaoji Li",
-      "subtitle": "MS-DOS ve Windows 3.x emulatorsu",
+      "subtitle": "MS-DOS ve Windows 3.x emulatoru",
       "localizedDescription": "Klasik DOS oyunlari ve yazilimlari icin DOSBox tabanli emulator.",
       "category": "games",
       "version": "2.1",
@@ -125,6 +133,7 @@ private let kCuratedFallbackJSON = """
       "subtitle": "Klasik macera oyunlari motoru",
       "localizedDescription": "Monkey Island, Broken Sword ve klasikler icin acik kaynak oyun motoru.",
       "category": "games",
+      "iconURL": "https://i.imgur.com/sSQhbwJ.png",
       "version": "2.6.0",
       "downloadURL": "https://downloads.scummvm.org/frs/scummvm/2.6.0/scummvm-2.6.0-ios.ipa",
       "size": 92033520
@@ -132,6 +141,14 @@ private let kCuratedFallbackJSON = """
   ]
 }
 """
+
+private let kSkippedBundleIDs: Set<String> = [
+    "com.rileytestut.altstore",
+    "com.rileytestut.altstore.beta",
+    "com.sidestore.sidestore",
+    "com.opa334.trollstore",
+    "com.opa334.trollinstallerx"
+]
 
 private func isAllowedDownloadURL(_ raw: String?) -> Bool {
     guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -171,6 +188,8 @@ struct AltStoreRawApp: Codable {
     let subtitle: String?
     let localizedDescription: String?
     let category: String?
+    let iconURL: String?
+    let tintColor: String?
     let version: String?
     let downloadURL: String?
     let size: Int64?
@@ -189,6 +208,8 @@ struct StoreItem {
     let subtitle: String
     let description: String
     let category: String
+    let iconURL: URL?
+    let tintHex: String?
     let version: String
     let downloadURL: URL
     let sizeBytes: Int64
@@ -214,11 +235,17 @@ final class SourceStore {
     private let defaults = UserDefaults.standard
 
     static let defaultSources: [RepoSource] = [
-        RepoSource(name: "HeroStore Secme", url: "bundled://catalog.json"),
+        RepoSource(name: "HeroStore \u{2605}", url: "bundled://catalog.json"),
         RepoSource(name: "SideStore Toplulugu", url: "https://community-apps.sidestore.io/sidecommunity.json"),
+        RepoSource(name: "Quantum Source", url: "https://quarksources.github.io/quantumsource.json"),
+        RepoSource(name: "Provenance EMU", url: "https://provenance-emu.com/apps.json"),
+        RepoSource(name: "Kodi Medya", url: "https://24mu13.github.io/altkodi/apps.json"),
+        RepoSource(name: "Aidoku", url: "https://raw.githubusercontent.com/Aidoku/Aidoku/altstore/apps.json"),
+        RepoSource(name: "Flycast", url: "https://flyinghead.github.io/flycast-builds/altstore.json"),
         RepoSource(name: "AltStore Resmi", url: "https://apps.altstore.io"),
         RepoSource(name: "UTM", url: "https://alt.getutm.app"),
-        RepoSource(name: "iSH Shell", url: "https://ish.app/altstore.json")
+        RepoSource(name: "iSH Shell", url: "https://ish.app/altstore.json"),
+        RepoSource(name: "Feather", url: "https://raw.githubusercontent.com/khcrysalis/Feather/main/app-repo.json")
     ]
 
     var sources: [RepoSource] {
@@ -242,6 +269,94 @@ final class SourceStore {
     }
 }
 
+// MARK: - Async Icon Cache & Apple-Style Monogram Fallback
+
+final class IconCache {
+    static let shared = IconCache()
+    private let cache = NSCache<NSString, UIImage>()
+    private var inFlight: Set<String> = []
+    private let lock = NSLock()
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 10
+        cfg.urlCache = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 64 * 1024 * 1024)
+        return URLSession(configuration: cfg)
+    }()
+
+    func placeholder(for item: StoreItem, size: CGFloat = 48) -> UIImage {
+        let palette: [UIColor] = [
+            UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 1),
+            UIColor(red: 0.20, green: 0.78, blue: 0.35, alpha: 1),
+            UIColor(red: 0.96, green: 0.42, blue: 0.14, alpha: 1),
+            UIColor(red: 0.44, green: 0.32, blue: 0.92, alpha: 1),
+            UIColor(red: 0.08, green: 0.68, blue: 0.74, alpha: 1)
+        ]
+        let idx = abs(item.name.hashValue) % palette.count
+        let c1 = palette[idx]
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: fmt).image { ctx in
+            let cg = ctx.cgContext
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c1.getRed(&r, green: &g, blue: &b, alpha: &a)
+            let darker = UIColor(red: max(0, r * 0.62), green: max(0, g * 0.62), blue: max(0, b * 0.62), alpha: 1)
+            let colors = [c1.cgColor, darker.cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: size), options: [])
+            }
+            let ch = String(item.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
+            let font = UIFont.systemFont(ofSize: size * 0.46, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: UIColor.white
+            ]
+            let sz = (ch as NSString).size(withAttributes: attrs)
+            (ch as NSString).draw(at: CGPoint(x: (size - sz.width) * 0.5, y: (size - sz.height) * 0.5), withAttributes: attrs)
+        }
+    }
+
+    func load(url: URL?, completion: @escaping (UIImage?) -> Void) {
+        guard let url = url else {
+            completion(nil)
+            return
+        }
+        let key = url.absoluteString as NSString
+        if let hit = cache.object(forKey: key) {
+            completion(hit)
+            return
+        }
+        lock.lock()
+        let already = inFlight.contains(url.absoluteString)
+        if !already { inFlight.insert(url.absoluteString) }
+        lock.unlock()
+        if already { return }
+
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.setValue(kHeroUserAgent, forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { data, _, _ in
+            var decoded: UIImage?
+            if let data = data, let img = UIImage(data: data) {
+                let target = CGSize(width: 96, height: 96)
+                let fmt = UIGraphicsImageRendererFormat()
+                fmt.scale = 1.0
+                fmt.opaque = false
+                decoded = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in
+                    img.draw(in: CGRect(origin: .zero, size: target))
+                }
+                if let d = decoded {
+                    self.cache.setObject(d, forKey: key)
+                }
+            }
+            self.lock.lock()
+            self.inFlight.remove(url.absoluteString)
+            self.lock.unlock()
+            DispatchQueue.main.async {
+                completion(decoded)
+            }
+        }.resume()
+    }
+}
+
 // MARK: - Streaming ZIP Extractor (EOCD + Central Directory + Compression RAW DEFLATE)
 
 enum ZipExtractor {
@@ -259,7 +374,6 @@ enum ZipExtractor {
             throw StoreError.msg("Gecersiz .ipa (dosya cok kucuk).")
         }
 
-        // Locate End of Central Directory (0x06054b50) from tail
         let searchMin = max(0, data.count - 65557)
         var eocdOffset: Int?
         var scan = data.count - 22
@@ -356,9 +470,7 @@ enum ZipExtractor {
                 }
             } else if method == 8 {
                 let compSlice = data.subdata(in: payloadStart..<payloadEnd)
-                if compSlice.isEmpty {
-                    continue
-                }
+                if compSlice.isEmpty { continue }
                 let streamPtr = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
                 memset(streamPtr, 0, MemoryLayout<compression_stream>.size)
                 guard compression_stream_init(streamPtr, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) != COMPRESSION_STATUS_ERROR else {
@@ -388,9 +500,7 @@ enum ZipExtractor {
                             let chunk = Data(bytesNoCopy: dstBuf, count: produced, deallocator: .none)
                             try fh.write(contentsOf: chunk)
                         }
-                        if status == COMPRESSION_STATUS_END {
-                            break
-                        }
+                        if status == COMPRESSION_STATUS_END { break }
                         if status == COMPRESSION_STATUS_ERROR {
                             throw StoreError.msg("ZIP acma hatasi: \(name)")
                         }
@@ -410,7 +520,7 @@ enum ZipExtractor {
     }
 }
 
-// MARK: - Mach-O Validator & Pure-Swift AdHocSigner (CommonCrypto SHA-256 + no-sandbox entitlements)
+// MARK: - Mach-O Validator & Pure-Swift AdHocSigner
 
 enum AdHocSigner {
     private static let kMachO64Magic: UInt32 = 0xfeedfacf
@@ -630,7 +740,6 @@ enum AdHocSigner {
             throw StoreError.msg("Kod imza komutu hazirlanamadi.")
         }
 
-        // Build Entitlements blob (0xfade7171) + SHA-256 for special slot -5
         let entXML = [UInt8](kEntitlementsXML.utf8)
         var entBlob: [UInt8] = []
         entBlob.reserveCapacity(8 + entXML.count)
@@ -649,7 +758,6 @@ enum AdHocSigner {
         let sbLen = sbHeaderLen + cdLen + entBlob.count
         let csPaddedLen = (sbLen + 15) & ~15
 
-        // Update load commands BEFORE hashing Mach-O pages
         let newLEFileSize = UInt64(codeLimit + csPaddedLen) - linkeditFileOff
         let newLEVmSize = (newLEFileSize + 0x3fff) & ~UInt64(0x3fff)
         wU64LE(&bytes, leOff + 32, newLEVmSize)
@@ -661,28 +769,28 @@ enum AdHocSigner {
         cd.reserveCapacity(cdLen)
         appendU32BE(&cd, kCSMagicCodeDirectory)
         appendU32BE(&cd, UInt32(cdLen))
-        appendU32BE(&cd, 0x00020400)         // version
-        appendU32BE(&cd, 0x00000002)         // flags: ad-hoc
+        appendU32BE(&cd, 0x00020400)
+        appendU32BE(&cd, 0x00000002)
         appendU32BE(&cd, UInt32(hashOffset))
-        appendU32BE(&cd, 88)                 // identOffset
+        appendU32BE(&cd, 88)
         appendU32BE(&cd, UInt32(nSpecialSlots))
         appendU32BE(&cd, UInt32(nCodeSlots))
         appendU32BE(&cd, UInt32(codeLimit))
-        cd.append(32)                        // hashSize
-        cd.append(2)                         // hashType = SHA-256
-        cd.append(0)                         // platform
-        cd.append(12)                        // pageSize = 2^12 = 4096
-        appendU32BE(&cd, 0)                  // spare2
-        appendU32BE(&cd, 0)                  // scatterOffset
-        appendU32BE(&cd, 0)                  // teamOffset
-        appendU32BE(&cd, 0)                  // spare3
-        appendU64BE(&cd, 0)                  // codeLimit64
-        appendU64BE(&cd, txtOff)             // execSegBase
-        appendU64BE(&cd, textFileSize)       // execSegLimit
-        appendU64BE(&cd, filetype == 2 ? 1 : 0) // CS_EXECSEG_MAIN_BINARY
+        cd.append(32)
+        cd.append(2)
+        cd.append(0)
+        cd.append(12)
+        appendU32BE(&cd, 0)
+        appendU32BE(&cd, 0)
+        appendU32BE(&cd, 0)
+        appendU32BE(&cd, 0)
+        appendU64BE(&cd, 0)
+        appendU64BE(&cd, txtOff)
+        appendU64BE(&cd, textFileSize)
+        appendU64BE(&cd, filetype == 2 ? 1 : 0)
         cd.append(contentsOf: identBytes)
-        cd.append(contentsOf: entHash)       // slot -5
-        cd.append(contentsOf: repeatElement(UInt8(0), count: 4 * 32)) // slots -4..-1
+        cd.append(contentsOf: entHash)
+        cd.append(contentsOf: repeatElement(UInt8(0), count: 4 * 32))
         for p in 0..<nCodeSlots {
             let start = p * pageSize
             let end = min(start + pageSize, codeLimit)
@@ -694,9 +802,9 @@ enum AdHocSigner {
         appendU32BE(&sb, kCSMagicSuperBlob)
         appendU32BE(&sb, UInt32(sbLen))
         appendU32BE(&sb, 2)
-        appendU32BE(&sb, 0)                  // CSSLOT_CODEDIRECTORY
+        appendU32BE(&sb, 0)
         appendU32BE(&sb, UInt32(sbHeaderLen))
-        appendU32BE(&sb, 5)                  // CSSLOT_ENTITLEMENTS
+        appendU32BE(&sb, 5)
         appendU32BE(&sb, UInt32(sbHeaderLen + cd.count))
         sb.append(contentsOf: cd)
         sb.append(contentsOf: entBlob)
@@ -724,7 +832,6 @@ enum AdHocSigner {
 
         try signFile(at: mainBin, identifier: bundleID, checkFairPlay: true)
 
-        // Sign embedded dylibs / frameworks so AMFI & dyld accept them without FairPlay/teamID issues
         let fm = FileManager.default
         if let e = fm.enumerator(at: appURL, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) {
             while let obj = e.nextObject() as? URL {
@@ -746,7 +853,7 @@ enum AdHocSigner {
     }
 }
 
-// MARK: - Queue Installer & Power Helper
+// MARK: - Queue Helper
 
 enum QueueHelper {
     static func queueAppInstall(appURL: URL, name: String) throws -> String {
@@ -771,13 +878,14 @@ enum QueueHelper {
         return "Kuyruga alindi (arka planda kaydedilecek)."
     }
 
-    static func installedApps() -> [(dir: String, title: String, bundleID: String, version: String, isSystemManaged: Bool)] {
+    static func installedApps() -> [(dir: String, title: String, bundleID: String, version: String)] {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(atPath: "/Applications")) ?? []
-        var out: [(String, String, String, String, Bool)] = []
+        var out: [(String, String, String, String)] = []
         for item in items.sorted() where item.hasSuffix(".app") {
             let dir = "/Applications/\(item)"
             let owned = fm.fileExists(atPath: "\(dir)/\(kAppMark)")
+            guard owned else { continue }
             var title = String(item.dropLast(4))
             var bid = "-"
             var ver = "-"
@@ -787,9 +895,7 @@ enum QueueHelper {
                 bid = (plist["CFBundleIdentifier"] as? String) ?? bid
                 ver = (plist["CFBundleShortVersionString"] as? String) ?? ver
             }
-            if owned {
-                out.append((item, title, bid, ver, true))
-            }
+            out.append((item, title, bid, ver))
         }
         return out
     }
@@ -891,63 +997,286 @@ final class IPADownloader: NSObject, URLSessionDownloadDelegate {
     }
 }
 
-// MARK: - Store UI
+// MARK: - App Store UI Components
 
-final class StoreViewController: UITableViewController, UISearchResultsUpdating {
-    private var allItems: [StoreItem] = []
-    private var filteredItems: [StoreItem] = []
-    private var isBusy = false
-    private var downloader: IPADownloader?
-    private let searchController = UISearchController(searchResultsController: nil)
-    private var warningBanner: String?
+final class AppStoreCell: UITableViewCell {
+    let iconView = UIImageView()
+    let titleLabel = UILabel()
+    let subtitleLabel = UILabel()
+    let metaLabel = UILabel()
+    let getBadge = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+
+        iconView.contentMode = .scaleAspectFill
+        iconView.layer.cornerRadius = 11
+        iconView.layer.cornerCurve = .continuous
+        iconView.clipsToBounds = true
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.numberOfLines = 1
+
+        subtitleLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        subtitleLabel.textColor = .secondaryLabel
+        subtitleLabel.numberOfLines = 2
+
+        metaLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        metaLabel.textColor = .tertiaryLabel
+        metaLabel.numberOfLines = 1
+
+        getBadge.text = "YUKLE"
+        getBadge.textColor = .systemBlue
+        getBadge.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
+        getBadge.font = .systemFont(ofSize: 12, weight: .bold)
+        getBadge.textAlignment = .center
+        getBadge.layer.cornerRadius = 13
+        getBadge.clipsToBounds = true
+        getBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, metaLabel])
+        stack.axis = .vertical
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        contentView.addSubview(iconView)
+        contentView.addSubview(stack)
+        contentView.addSubview(getBadge)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            iconView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 48),
+            iconView.heightAnchor.constraint(equalToConstant: 48),
+
+            getBadge.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            getBadge.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            getBadge.widthAnchor.constraint(equalToConstant: 62),
+            getBadge.heightAnchor.constraint(equalToConstant: 26),
+
+            stack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: getBadge.leadingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+final class AppDetailViewController: UIViewController {
+    private let item: StoreItem
+    private let onInstall: (StoreItem) -> Void
+
+    init(item: StoreItem, onInstall: @escaping (StoreItem) -> Void) {
+        self.item = item
+        self.onInstall = onInstall
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "HeroStore"
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 76
+        view.backgroundColor = .systemBackground
+        navigationItem.largeTitleDisplayMode = .never
+        title = item.name
 
-        searchController.searchResultsUpdater = self
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "Uygulama, gelistirici veya kategori ara"
-        navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = false
-        definesPresentationContext = true
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
 
-        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(reloadFeeds))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(showAddMenu))
+        let content = UIStackView()
+        content.axis = .vertical
+        content.spacing = 18
+        content.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 18),
+            content.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: -24),
+            content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18)
+        ])
 
-        reloadFeeds()
-    }
-
-    func updateSearchResults(for searchController: UISearchController) {
-        applyFilter()
-    }
-
-    private func applyFilter() {
-        let q = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty {
-            filteredItems = allItems
-        } else {
-            filteredItems = allItems.filter {
-                $0.name.lowercased().contains(q) ||
-                $0.developerName.lowercased().contains(q) ||
-                $0.subtitle.lowercased().contains(q) ||
-                $0.description.lowercased().contains(q) ||
-                $0.bundleIdentifier.lowercased().contains(q) ||
-                $0.category.lowercased().contains(q)
-            }
+        let icon = UIImageView()
+        icon.contentMode = .scaleAspectFill
+        icon.layer.cornerRadius = 17
+        icon.layer.cornerCurve = .continuous
+        icon.clipsToBounds = true
+        icon.image = IconCache.shared.placeholder(for: item, size: 76)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 76),
+            icon.heightAnchor.constraint(equalToConstant: 76)
+        ])
+        IconCache.shared.load(url: item.iconURL) { img in
+            if let img = img { icon.image = img }
         }
-        tableView.reloadData()
+
+        let nameLbl = UILabel()
+        let starPrefix = item.isCurated ? "\u{2605} " : ""
+        nameLbl.text = "\(starPrefix)\(item.name)"
+        nameLbl.font = .systemFont(ofSize: 22, weight: .bold)
+        nameLbl.numberOfLines = 2
+
+        let devLbl = UILabel()
+        devLbl.text = item.developerName
+        devLbl.font = .systemFont(ofSize: 15, weight: .medium)
+        devLbl.textColor = .secondaryLabel
+
+        let btn = UIButton(type: .system)
+        btn.setTitle("Indir ve Kur", for: .normal)
+        btn.setTitleColor(.white, for: .normal)
+        btn.backgroundColor = .systemBlue
+        btn.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+        btn.layer.cornerRadius = 16
+        btn.contentEdgeInsets = UIEdgeInsets(top: 7, left: 18, bottom: 7, right: 18)
+        btn.addTarget(self, action: #selector(installTapped), for: .touchUpInside)
+
+        let titleCol = UIStackView(arrangedSubviews: [nameLbl, devLbl, btn])
+        titleCol.axis = .vertical
+        titleCol.alignment = .leading
+        titleCol.spacing = 6
+
+        let headerRow = UIStackView(arrangedSubviews: [icon, titleCol])
+        headerRow.axis = .horizontal
+        headerRow.alignment = .top
+        headerRow.spacing = 14
+        content.addArrangedSubview(headerRow)
+
+        let sizeStr = item.sizeBytes > 0 ? String(format: "%.1f MB", Double(item.sizeBytes) / 1_048_576.0) : "Bilinmiyor"
+        let infoCard = UILabel()
+        infoCard.numberOfLines = 0
+        infoCard.font = .systemFont(ofSize: 13, weight: .medium)
+        infoCard.textColor = .secondaryLabel
+        infoCard.text = "Surum: \(item.version)   •   Boyut: \(sizeStr)\nKaynak: \(item.sourceName)\nPaket: \(item.bundleIdentifier)"
+        content.addArrangedSubview(infoCard)
+
+        let sep = UIView()
+        sep.backgroundColor = .separator
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        content.addArrangedSubview(sep)
+
+        let descTitle = UILabel()
+        descTitle.text = "Aciklama"
+        descTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        content.addArrangedSubview(descTitle)
+
+        let descBody = UILabel()
+        descBody.numberOfLines = 0
+        descBody.font = .systemFont(ofSize: 15)
+        descBody.textColor = .label
+        descBody.text = item.description.isEmpty ? item.subtitle : item.description
+        content.addArrangedSubview(descBody)
+    }
+
+    @objc private func installTapped() {
+        onInstall(item)
+    }
+}
+
+// MARK: - Store Catalog Coordinator & Tabs
+
+final class StoreCoordinator {
+    static let shared = StoreCoordinator()
+    var items: [StoreItem] = []
+    var countBySource: [String: Int] = [:]
+    var failedCount = 0
+    var onUpdate: (() -> Void)?
+
+    private var activeDownloader: IPADownloader?
+    private var isBusy = false
+
+    func reloadAll() {
+        let srcs = SourceStore.shared.sources
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var collected: [StoreItem] = []
+        var counts: [String: Int] = [:]
+        var fails = 0
+
+        if let bundleURL = Bundle.main.url(forResource: "catalog", withExtension: "json"),
+           let d = try? Data(contentsOf: bundleURL) {
+            let parsed = Self.parseFeed(d, sourceName: "HeroStore \u{2605}", curated: true)
+            collected.append(contentsOf: parsed)
+            counts["bundled://catalog.json"] = parsed.count
+        } else if let d = kCuratedFallbackJSON.data(using: .utf8) {
+            let parsed = Self.parseFeed(d, sourceName: "HeroStore \u{2605}", curated: true)
+            collected.append(contentsOf: parsed)
+            counts["bundled://catalog.json"] = parsed.count
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 14
+        let session = URLSession(configuration: cfg)
+
+        for src in srcs where !src.url.hasPrefix("bundled://") {
+            guard let url = URL(string: src.url) else { continue }
+            group.enter()
+            session.dataTask(with: makeStoreRequest(url, timeout: 14)) { data, resp, err in
+                defer { group.leave() }
+                if err != nil {
+                    lock.lock(); fails += 1; lock.unlock()
+                    return
+                }
+                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    lock.lock(); fails += 1; lock.unlock()
+                    return
+                }
+                guard let data = data else { return }
+                let parsed = Self.parseFeed(data, sourceName: src.name, curated: false)
+                lock.lock()
+                collected.append(contentsOf: parsed)
+                counts[src.url] = parsed.count
+                lock.unlock()
+            }.resume()
+        }
+
+        group.notify(queue: .main) {
+            session.finishTasksAndInvalidate()
+            var seenKeys = Set<String>()
+            var dedup: [StoreItem] = []
+            let sorted = collected.sorted {
+                if $0.isCurated != $1.isCurated { return $0.isCurated && !$1.isCurated }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            for item in sorted {
+                let nameKey = item.name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let bidKey = item.bundleIdentifier.lowercased()
+                if seenKeys.contains(bidKey) || seenKeys.contains("n:" + nameKey) {
+                    continue
+                }
+                seenKeys.insert(bidKey)
+                seenKeys.insert("n:" + nameKey)
+                dedup.append(item)
+            }
+            self.items = dedup
+            self.countBySource = counts
+            self.failedCount = fails
+            self.onUpdate?()
+        }
     }
 
     private static func parseFeed(_ data: Data, sourceName: String, curated: Bool) -> [StoreItem] {
         guard let feed = try? JSONDecoder().decode(AltStoreFeed.self, from: data), let apps = feed.apps else {
             return []
         }
-        let sName = feed.name ?? sourceName
+        let sName = sourceName.isEmpty ? (feed.name ?? "Repo") : sourceName
         var items: [StoreItem] = []
         for app in apps {
+            let bidRaw = (app.bundleIdentifier?.isEmpty == false)
+                ? app.bundleIdentifier!
+                : "app.herostore.\(app.name.lowercased().replacingOccurrences(of: " ", with: ""))"
+            if kSkippedBundleIDs.contains(bidRaw.lowercased()) { continue }
+
             var chosenURL: URL?
             var chosenVer = app.version ?? "1.0"
             var chosenSize = app.size ?? 0
@@ -967,14 +1296,16 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
             }
             guard let finalURL = chosenURL else { continue }
 
-            let bid = (app.bundleIdentifier?.isEmpty == false) ? app.bundleIdentifier! : "app.herostore.\(app.name.lowercased().replacingOccurrences(of: " ", with: ""))"
+            let iconURL = (app.iconURL.flatMap { URL(string: $0) })
             items.append(StoreItem(
                 name: app.name,
-                bundleIdentifier: bid,
+                bundleIdentifier: bidRaw,
                 developerName: app.developerName ?? sName,
                 subtitle: app.subtitle ?? "",
                 description: app.localizedDescription ?? app.subtitle ?? "",
-                category: app.category ?? "other",
+                category: (app.category ?? "other").lowercased(),
+                iconURL: iconURL,
+                tintHex: app.tintColor,
                 version: chosenVer,
                 downloadURL: finalURL,
                 sizeBytes: chosenSize,
@@ -985,136 +1316,7 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
         return items
     }
 
-    @objc private func reloadFeeds() {
-        let srcs = SourceStore.shared.sources
-        let group = DispatchGroup()
-        let lock = NSLock()
-        var collected: [StoreItem] = []
-        var failedSources: [String] = []
-
-        // Always load bundled curated catalog synchronously first so UI is responsive even offline
-        if let bundleURL = Bundle.main.url(forResource: "catalog", withExtension: "json"),
-           let d = try? Data(contentsOf: bundleURL) {
-            collected.append(contentsOf: Self.parseFeed(d, sourceName: "Secme Katalog", curated: true))
-        } else if let d = kCuratedFallbackJSON.data(using: .utf8) {
-            collected.append(contentsOf: Self.parseFeed(d, sourceName: "Secme Katalog", curated: true))
-        }
-
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 15
-        let session = URLSession(configuration: cfg)
-
-        for src in srcs where !src.url.hasPrefix("bundled://") {
-            guard let url = URL(string: src.url) else { continue }
-            group.enter()
-            session.dataTask(with: makeStoreRequest(url, timeout: 15)) { data, resp, err in
-                defer { group.leave() }
-                if let err = err {
-                    lock.lock(); failedSources.append("\(src.name): \(err.localizedDescription)"); lock.unlock()
-                    return
-                }
-                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    lock.lock(); failedSources.append("\(src.name): HTTP \(http.statusCode)"); lock.unlock()
-                    return
-                }
-                guard let data = data else { return }
-                let parsed = Self.parseFeed(data, sourceName: src.name, curated: false)
-                lock.lock(); collected.append(contentsOf: parsed); lock.unlock()
-            }.resume()
-        }
-
-        group.notify(queue: .main) {
-            session.finishTasksAndInvalidate()
-            var seen = Set<String>()
-            var dedup: [StoreItem] = []
-            // Prefer curated items first
-            let sorted = collected.sorted {
-                if $0.isCurated != $1.isCurated { return $0.isCurated && !$1.isCurated }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
-            for item in sorted where !seen.contains(item.bundleIdentifier) {
-                seen.insert(item.bundleIdentifier)
-                dedup.append(item)
-            }
-            self.allItems = dedup
-            self.warningBanner = failedSources.isEmpty ? nil : "Bazi depolar yuklenemedi (cevrimdisi veya zaman asimi): \(failedSources.count)"
-            self.applyFilter()
-        }
-    }
-
-    @objc private func showAddMenu() {
-        let sheet = UIAlertController(title: "Kaynak / IPA Ekle", message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Dogrudan .ipa URL Yukle", style: .default) { _ in self.promptDirectIPA() })
-        sheet.addAction(UIAlertAction(title: "AltStore / SideStore Repo Ekle", style: .default) { _ in self.promptAddRepo() })
-        sheet.addAction(UIAlertAction(title: "Kayitli Kaynaklari Yonet", style: .default) { _ in self.showManageRepos() })
-        sheet.addAction(UIAlertAction(title: "Varsayilan Kaynaklara Sifirla", style: .destructive) { _ in
-            SourceStore.shared.resetDefaults()
-            self.reloadFeeds()
-        })
-        sheet.addAction(UIAlertAction(title: "Iptal", style: .cancel))
-        if let pop = sheet.popoverPresentationController {
-            pop.barButtonItem = navigationItem.rightBarButtonItem
-        }
-        present(sheet, animated: true)
-    }
-
-    private func promptDirectIPA() {
-        let a = UIAlertController(title: ".ipa Adresi", message: "Acik kaynak / imzasiz veya ad-hoc imzali iOS arm64 .ipa URL girin.", preferredStyle: .alert)
-        a.addTextField { $0.placeholder = "https://.../Uygulama.ipa"; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
-        a.addAction(UIAlertAction(title: "Iptal", style: .cancel))
-        a.addAction(UIAlertAction(title: "Indir ve Kur", style: .default) { _ in
-            let txt = (a.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isAllowedDownloadURL(txt), let u = URL(string: txt) else {
-                self.showAlert(title: "Gecersiz Adres", message: "Gecerli bir HTTP/HTTPS .ipa URL girin (Patreon haric).")
-                return
-            }
-            let item = StoreItem(name: u.deletingPathExtension().lastPathComponent, bundleIdentifier: "app.herostore.direct",
-                                 developerName: u.host ?? "URL", subtitle: txt, description: txt, category: "utilities",
-                                 version: "1.0", downloadURL: u, sizeBytes: 0, sourceName: "Dogrudan URL", isCurated: false)
-            self.downloadAndInstall(item)
-        })
-        present(a, animated: true)
-    }
-
-    private func promptAddRepo() {
-        let a = UIAlertController(title: "Repo Ekle (AltStore JSON)", message: nil, preferredStyle: .alert)
-        a.addTextField { $0.placeholder = "Kaynak adi" }
-        a.addTextField { $0.placeholder = "https://.../apps.json"; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
-        a.addAction(UIAlertAction(title: "Iptal", style: .cancel))
-        a.addAction(UIAlertAction(title: "Ekle", style: .default) { _ in
-            let n = (a.textFields?[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let u = (a.textFields?[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !n.isEmpty, isAllowedDownloadURL(u) else {
-                self.showAlert(title: "Hata", message: "Gecerli bir ad ve HTTP/HTTPS URL girin.")
-                return
-            }
-            var list = SourceStore.shared.sources
-            list.append(RepoSource(name: n, url: u))
-            SourceStore.shared.sources = list
-            self.reloadFeeds()
-        })
-        present(a, animated: true)
-    }
-
-    private func showManageRepos() {
-        let list = SourceStore.shared.sources
-        let a = UIAlertController(title: "Kaynaklar", message: "Silmek istediginiz kaynaga dokunun.", preferredStyle: .actionSheet)
-        for (idx, s) in list.enumerated() where !s.url.hasPrefix("bundled://") {
-            a.addAction(UIAlertAction(title: "Sil: \(s.name)", style: .destructive) { _ in
-                var next = SourceStore.shared.sources
-                if idx < next.count { next.remove(at: idx) }
-                SourceStore.shared.sources = next
-                self.reloadFeeds()
-            })
-        }
-        a.addAction(UIAlertAction(title: "Kapat", style: .cancel))
-        if let pop = a.popoverPresentationController {
-            pop.barButtonItem = navigationItem.rightBarButtonItem
-        }
-        present(a, animated: true)
-    }
-
-    private func downloadAndInstall(_ item: StoreItem) {
+    func install(_ item: StoreItem, from presenter: UIViewController) {
         guard !isBusy else { return }
         isBusy = true
 
@@ -1134,9 +1336,9 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
                 switch result {
                 case .failure(let err):
                     self.isBusy = false
-                    self.downloader = nil
+                    self.activeDownloader = nil
                     progressAlert.dismiss(animated: true) {
-                        self.showAlert(title: "Indirme Hatasi", message: err.localizedDescription)
+                        Self.showMsg(on: presenter, title: "Indirme Hatasi", message: err.localizedDescription)
                     }
                 case .success(let tmpIPA):
                     progressAlert.message = "Arsiv aciliyor..."
@@ -1160,7 +1362,7 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
                             let statusMsg = try QueueHelper.queueAppInstall(appURL: appURL, name: info.execName)
                             DispatchQueue.main.async {
                                 self.isBusy = false
-                                self.downloader = nil
+                                self.activeDownloader = nil
                                 progressAlert.dismiss(animated: true) {
                                     let doneAlert = UIAlertController(
                                         title: "Kurulum Hazir: \(item.name)",
@@ -1171,15 +1373,15 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
                                     doneAlert.addAction(UIAlertAction(title: "Simdi Yeniden Baslat", style: .default) { _ in
                                         QueueHelper.triggerCleanReboot()
                                     })
-                                    self.present(doneAlert, animated: true)
+                                    presenter.present(doneAlert, animated: true)
                                 }
                             }
                         } catch {
                             DispatchQueue.main.async {
                                 self.isBusy = false
-                                self.downloader = nil
+                                self.activeDownloader = nil
                                 progressAlert.dismiss(animated: true) {
-                                    self.showAlert(title: "Kurulum Hatasi", message: error.localizedDescription)
+                                    Self.showMsg(on: presenter, title: "Kurulum Hatasi", message: error.localizedDescription)
                                 }
                             }
                         }
@@ -1190,19 +1392,126 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
         progressAlert.addAction(UIAlertAction(title: "Iptal", style: .cancel) { _ in
             dl.cancel()
             self.isBusy = false
-            self.downloader = nil
+            self.activeDownloader = nil
         })
-        downloader = dl
-        present(progressAlert, animated: true) {
+        activeDownloader = dl
+        presenter.present(progressAlert, animated: true) {
             dl.start(url: item.downloadURL)
         }
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if let w = warningBanner {
-            return "Uygulamalar (\(filteredItems.count)) • \(w)"
+    static func showMsg(on vc: UIViewController, title: String, message: String) {
+        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Tamam", style: .default))
+        vc.present(a, animated: true)
+    }
+}
+
+final class StoreViewController: UITableViewController, UISearchResultsUpdating {
+    private var filteredItems: [StoreItem] = []
+    private let searchController = UISearchController(searchResultsController: nil)
+    private let segment = UISegmentedControl(items: ["Tumu", "\u{2605}", "Oyun", "Arac", "Medya"])
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "HeroStore"
+        tableView.register(AppStoreCell.self, forCellReuseIdentifier: "appcell")
+        tableView.rowHeight = 76
+
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "Uygulama, emulator, arac ara"
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+
+        segment.selectedSegmentIndex = 0
+        segment.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+        let headerBox = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 48))
+        segment.translatesAutoresizingMaskIntoConstraints = false
+        headerBox.addSubview(segment)
+        NSLayoutConstraint.activate([
+            segment.leadingAnchor.constraint(equalTo: headerBox.leadingAnchor, constant: 16),
+            segment.trailingAnchor.constraint(equalTo: headerBox.trailingAnchor, constant: -16),
+            segment.centerYAnchor.constraint(equalTo: headerBox.centerYAnchor)
+        ])
+        tableView.tableHeaderView = headerBox
+
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refreshTapped))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(directIPATapped))
+
+        StoreCoordinator.shared.onUpdate = { [weak self] in
+            self?.applyFilter()
         }
-        return "Uygulamalar (\(filteredItems.count))"
+        StoreCoordinator.shared.reloadAll()
+    }
+
+    @objc private func refreshTapped() {
+        StoreCoordinator.shared.reloadAll()
+    }
+
+    @objc private func segmentChanged() {
+        applyFilter()
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        applyFilter()
+    }
+
+    private func matchesCategory(_ item: StoreItem, index: Int) -> Bool {
+        switch index {
+        case 1: return item.isCurated
+        case 2: return item.category.contains("game") || item.category.contains("emu")
+        case 3: return item.category.contains("util") || item.category.contains("dev") || item.category.contains("prod") || item.category.contains("jail")
+        case 4: return item.category.contains("entertain") || item.category.contains("media") || item.category.contains("book") || item.category.contains("music") || item.category.contains("social")
+        default: return true
+        }
+    }
+
+    private func applyFilter() {
+        let q = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let segIdx = segment.selectedSegmentIndex
+        filteredItems = StoreCoordinator.shared.items.filter { item in
+            guard matchesCategory(item, index: segIdx) else { return false }
+            if q.isEmpty { return true }
+            return item.name.lowercased().contains(q) ||
+                   item.developerName.lowercased().contains(q) ||
+                   item.subtitle.lowercased().contains(q) ||
+                   item.description.lowercased().contains(q) ||
+                   item.bundleIdentifier.lowercased().contains(q)
+        }
+        tableView.reloadData()
+    }
+
+    @objc private func directIPATapped() {
+        let a = UIAlertController(title: "Dogrudan .ipa Yukle", message: "Acik kaynak / FairPlay olmayan iOS arm64 .ipa URL girin.", preferredStyle: .alert)
+        a.addTextField { $0.placeholder = "https://.../Uygulama.ipa"; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+        a.addAction(UIAlertAction(title: "Iptal", style: .cancel))
+        a.addAction(UIAlertAction(title: "Indir ve Kur", style: .default) { _ in
+            let txt = (a.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isAllowedDownloadURL(txt), let u = URL(string: txt) else {
+                StoreCoordinator.showMsg(on: self, title: "Gecersiz Adres", message: "Gecerli bir HTTP/HTTPS .ipa URL girin (Patreon haric).")
+                return
+            }
+            let item = StoreItem(
+                name: u.deletingPathExtension().lastPathComponent,
+                bundleIdentifier: "app.herostore.direct",
+                developerName: u.host ?? "URL",
+                subtitle: txt, description: txt, category: "utilities",
+                iconURL: nil, tintHex: nil, version: "1.0", downloadURL: u, sizeBytes: 0,
+                sourceName: "Dogrudan URL", isCurated: false
+            )
+            StoreCoordinator.shared.install(item, from: self)
+        })
+        present(a, animated: true)
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        let total = filteredItems.count
+        if StoreCoordinator.shared.failedCount > 0 {
+            return "Uygulamalar (\(total)) • \(StoreCoordinator.shared.failedCount) depo erisilemedi"
+        }
+        return "Uygulamalar (\(total))"
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -1210,43 +1519,42 @@ final class StoreViewController: UITableViewController, UISearchResultsUpdating 
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "app") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "app")
+        let cell = tableView.dequeueReusableCell(withIdentifier: "appcell", for: indexPath) as! AppStoreCell
         let item = filteredItems[indexPath.row]
-        let badge = item.isCurated ? "[Secme] " : ""
+        let star = item.isCurated ? "\u{2605} " : ""
         let mb = item.sizeBytes > 0 ? String(format: " • %.1f MB", Double(item.sizeBytes) / 1_048_576.0) : ""
-        cell.textLabel?.text = "\(badge)\(item.name) (v\(item.version))"
-        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        cell.detailTextLabel?.text = "\(item.developerName) • \(item.subtitle.isEmpty ? item.description : item.subtitle)\(mb)"
-        cell.detailTextLabel?.numberOfLines = 2
-        cell.detailTextLabel?.textColor = .secondaryLabel
-        cell.accessoryType = .disclosureIndicator
+        cell.titleLabel.text = "\(star)\(item.name)"
+        cell.subtitleLabel.text = item.subtitle.isEmpty ? item.description : item.subtitle
+        cell.metaLabel.text = "\(item.developerName) • v\(item.version)\(mb) • \(item.sourceName)"
+        cell.iconView.image = IconCache.shared.placeholder(for: item, size: 48)
+        let targetID = item.bundleIdentifier
+        IconCache.shared.load(url: item.iconURL) { img in
+            guard let img = img,
+                  let visible = tableView.cellForRow(at: indexPath) as? AppStoreCell,
+                  indexPath.row < self.filteredItems.count,
+                  self.filteredItems[indexPath.row].bundleIdentifier == targetID else { return }
+            visible.iconView.image = img
+        }
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let item = filteredItems[indexPath.row]
-        let sizeStr = item.sizeBytes > 0 ? String(format: "\nBoyut: %.1f MB", Double(item.sizeBytes) / 1_048_576.0) : ""
-        let msg = "\(item.developerName) • v\(item.version)\(sizeStr)\nKaynak: \(item.sourceName)\n\n\(item.description)"
-        let a = UIAlertController(title: item.name, message: msg, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Kapat", style: .cancel))
-        a.addAction(UIAlertAction(title: "Indir ve Kur", style: .default) { _ in self.downloadAndInstall(item) })
-        present(a, animated: true)
-    }
-
-    private func showAlert(title: String, message: String) {
-        let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Tamam", style: .default))
-        present(a, animated: true)
+        let detail = AppDetailViewController(item: item) { [weak self] target in
+            guard let self = self else { return }
+            StoreCoordinator.shared.install(target, from: self.navigationController ?? self)
+        }
+        navigationController?.pushViewController(detail, animated: true)
     }
 }
 
 final class InstalledViewController: UITableViewController {
-    private var apps: [(dir: String, title: String, bundleID: String, version: String, isSystemManaged: Bool)] = []
+    private var apps: [(dir: String, title: String, bundleID: String, version: String)] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Yuklu Uygulamalar"
+        title = "Yuklu"
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refreshList))
     }
 
@@ -1285,9 +1593,7 @@ final class InstalledViewController: UITableViewController {
         let app = apps[indexPath.row]
         let protected = ["HeroStore.app", "HeroControl.app", "HeroPhone.app", "HeroReddit.app"]
         if protected.contains(app.dir) {
-            let a = UIAlertController(title: app.title, message: "Yerlesik sistem araci kaldirilamaz.", preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Tamam", style: .default))
-            present(a, animated: true)
+            StoreCoordinator.showMsg(on: self, title: app.title, message: "Yerlesik sistem uygulamasi kaldirilamaz.")
             return
         }
         let a = UIAlertController(title: "\(app.title) Kaldirilsin mi?", message: app.dir, preferredStyle: .alert)
@@ -1295,11 +1601,94 @@ final class InstalledViewController: UITableViewController {
         a.addAction(UIAlertAction(title: "Kaldir", style: .destructive) { _ in
             let msg = (try? QueueHelper.queueUninstall(appDirName: app.dir)) ?? "Hata"
             self.refreshList()
-            let done = UIAlertController(title: "Sonuc", message: msg, preferredStyle: .alert)
-            done.addAction(UIAlertAction(title: "Tamam", style: .default))
-            self.present(done, animated: true)
+            StoreCoordinator.showMsg(on: self, title: "Sonuc", message: msg)
         })
         present(a, animated: true)
+    }
+}
+
+final class ReposViewController: UITableViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Depolar"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addRepo))
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
+
+    @objc private func addRepo() {
+        let a = UIAlertController(title: "Yeni Repo Ekle (AltStore JSON)", message: nil, preferredStyle: .alert)
+        a.addTextField { $0.placeholder = "Kaynak adi" }
+        a.addTextField { $0.placeholder = "https://.../apps.json"; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+        a.addAction(UIAlertAction(title: "Iptal", style: .cancel))
+        a.addAction(UIAlertAction(title: "Ekle", style: .default) { _ in
+            let n = (a.textFields?[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let u = (a.textFields?[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !n.isEmpty, isAllowedDownloadURL(u) else {
+                StoreCoordinator.showMsg(on: self, title: "Hata", message: "Gecerli ad ve URL girin.")
+                return
+            }
+            var list = SourceStore.shared.sources
+            list.append(RepoSource(name: n, url: u))
+            SourceStore.shared.sources = list
+            StoreCoordinator.shared.reloadAll()
+            self.tableView.reloadData()
+        })
+        present(a, animated: true)
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? "Bagli Kaynaklar (\(SourceStore.shared.sources.count))" : "Yonetim"
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? SourceStore.shared.sources.count : 1
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "repo") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "repo")
+        if indexPath.section == 1 {
+            cell.textLabel?.text = "Varsayilan 11 Depoya Sifirla"
+            cell.textLabel?.textColor = .systemBlue
+            cell.detailTextLabel?.text = "SideStore, Quantum, Provenance, Kodi, Aidoku, Flycast, UTM, iSH..."
+            return cell
+        }
+        let s = SourceStore.shared.sources[indexPath.row]
+        let cnt = StoreCoordinator.shared.countBySource[s.url] ?? 0
+        cell.textLabel?.text = "\(s.name) (\(cnt))"
+        cell.textLabel?.textColor = .label
+        cell.detailTextLabel?.text = s.url
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+        guard indexPath.section == 0 else { return false }
+        return !SourceStore.shared.sources[indexPath.row].url.hasPrefix("bundled://")
+    }
+
+    override func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
+        guard editingStyle == .delete, indexPath.section == 0 else { return }
+        var list = SourceStore.shared.sources
+        if indexPath.row < list.count {
+            list.remove(at: indexPath.row)
+            SourceStore.shared.sources = list
+            StoreCoordinator.shared.reloadAll()
+            tableView.reloadData()
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 1 {
+            SourceStore.shared.resetDefaults()
+            StoreCoordinator.shared.reloadAll()
+            tableView.reloadData()
+        }
     }
 }
 
@@ -1317,8 +1706,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         instNav.navigationBar.prefersLargeTitles = true
         instNav.tabBarItem = UITabBarItem(title: "Yuklu", image: UIImage(systemName: "square.grid.2x2"), tag: 1)
 
+        let reposNav = UINavigationController(rootViewController: ReposViewController(style: .insetGrouped))
+        reposNav.navigationBar.prefersLargeTitles = true
+        reposNav.tabBarItem = UITabBarItem(title: "Depolar", image: UIImage(systemName: "tray.full"), tag: 2)
+
         let tabs = UITabBarController()
-        tabs.viewControllers = [storeNav, instNav]
+        tabs.viewControllers = [storeNav, instNav, reposNav]
 
         let w = UIWindow(frame: UIScreen.main.bounds)
         w.rootViewController = tabs

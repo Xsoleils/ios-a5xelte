@@ -33,9 +33,29 @@ struct HerolteTelemetry {
 }
 
 enum ControlBridge {
+    /// Read a character device or file with a single bounded pread() call.
+    /// IMPORTANT: Never use String(contentsOfFile:) on /dev/herolte_ctl; its read()
+    /// does not advance uio_offset, which would spin until OOM.
+    private static func readBounded(_ path: String, maxBytes: Int = 2048, fromTail: Bool = false) -> String? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var offset: off_t = 0
+        if fromTail {
+            var st = stat()
+            if fstat(fd, &st) == 0 && st.st_size > Int64(maxBytes) {
+                offset = off_t(st.st_size - Int64(maxBytes))
+            }
+        }
+        var buf = [UInt8](repeating: 0, count: maxBytes)
+        let n = pread(fd, &buf, buf.count - 1, offset)
+        guard n > 0 else { return "" }
+        return String(bytes: buf.prefix(n), encoding: .utf8) ?? ""
+    }
+
     static func readTelemetry() -> HerolteTelemetry {
         var t = HerolteTelemetry()
-        guard let raw = try? String(contentsOfFile: kCtlPath, encoding: .utf8) else {
+        guard let raw = readBounded(kCtlPath, maxBytes: 1024), !raw.isEmpty else {
             return t
         }
         t.available = true
@@ -109,7 +129,7 @@ enum ControlBridge {
     }
 
     static func currentSSID() -> String {
-        guard let raw = try? String(contentsOfFile: kWifiPath, encoding: .utf8) else {
+        guard let raw = readBounded(kWifiPath, maxBytes: 512) else {
             return "Tanimlanmamis"
         }
         let first = raw.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
@@ -118,7 +138,7 @@ enum ControlBridge {
     }
 
     static func queueStatus() -> String {
-        let s = (try? String(contentsOfFile: kStatusPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let s = (readBounded(kStatusPath, maxBytes: 512) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? "Hazir" : s
     }
 
@@ -184,11 +204,8 @@ enum ControlBridge {
     }
 
     static func readCrashLogTail() -> String {
-        guard let raw = try? String(contentsOfFile: kCrashLogPath, encoding: .utf8), !raw.isEmpty else {
+        guard let raw = readBounded(kCrashLogPath, maxBytes: 8192, fromTail: true), !raw.isEmpty else {
             return "Henuz kaydedilmis uygulama hatasi yok."
-        }
-        if raw.count > 8000 {
-            return String(raw.suffix(8000))
         }
         return raw
     }
@@ -296,6 +313,7 @@ struct WallpaperPreset {
 final class SystemPowerViewController: UITableViewController {
     private var telemetry = HerolteTelemetry()
     private var timer: Timer?
+    private var isRefreshing = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -308,7 +326,10 @@ final class SystemPowerViewController: UITableViewController {
         super.viewWillAppear(animated)
         refreshNow()
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.refreshNow()
+            guard let self = self else { return }
+            if !self.tableView.isTracking && !self.tableView.isDecelerating {
+                self.refreshNow()
+            }
         }
     }
 
@@ -319,8 +340,16 @@ final class SystemPowerViewController: UITableViewController {
     }
 
     @objc private func refreshNow() {
-        telemetry = ControlBridge.readTelemetry()
-        tableView.reloadData()
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        DispatchQueue.global(qos: .utility).async {
+            let t = ControlBridge.readTelemetry()
+            DispatchQueue.main.async {
+                self.telemetry = t
+                self.isRefreshing = false
+                self.tableView.reloadData()
+            }
+        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 4 }
@@ -531,7 +560,7 @@ final class WallpaperViewController: UITableViewController {
                 return
             }
             var req = URLRequest(url: url, timeoutInterval: 20)
-            req.setValue("HeroControl/2.0 (iPhone; iOS 16.7.16)", forHTTPHeaderField: "User-Agent")
+            req.setValue("HeroControl/3.0 (iPhone; iOS 16.7.16)", forHTTPHeaderField: "User-Agent")
             URLSession.shared.dataTask(with: req) { data, resp, err in
                 DispatchQueue.main.async {
                     if let err = err {
