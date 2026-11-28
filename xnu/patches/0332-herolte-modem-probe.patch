@@ -17,7 +17,7 @@ diff --git a/bsd/dev/herolte_gpu.c b/bsd/dev/herolte_gpu.c
  		thread_deallocate(thread);
 +	}
 +	extern void herolte_modem_thread(void *arg, wait_result_t wr);
-+	int modem = 1;
++	int modem = 0;
 +	PE_parse_boot_argn("heromodem", &modem, sizeof(modem));
 +	if (modem &&
 +	    kernel_thread_start(herolte_modem_thread, NULL, &thread) == KERN_SUCCESS) {
