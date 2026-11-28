@@ -666,14 +666,79 @@ widgets_to_background(void *unused)
  * nothing here can decrypt them.
  */
 #define APPS_DIR DROP_DIR "apps/"
+#define APPS_KNOWN DROP_DIR "apps.known"
 #define QUEUE_DIR DROP_DIR "queue/"
 #define QUEUE_INSTALL_DIR QUEUE_DIR "install/"
 #define QUEUE_REMOVE_FILE QUEUE_DIR "remove.txt"
 #define QUEUE_WIFI_FILE QUEUE_DIR "wifi.txt"
 #define QUEUE_STATUS_FILE QUEUE_DIR "status.txt"
 static volatile int census_over;        /* set by main when the census child (and its LS migrator) has ended */
+static volatile int apps_need_register;
 #define APP_MARK ".herolte-app"
 #define MAX_APPS 32
+
+static int
+cmp_app_name(const void *a, const void *b)
+{
+   return strcmp((const char *)a, (const char *)b);
+}
+
+static int
+collect_our_apps(char names[MAX_APPS][256])
+{
+   DIR *d = opendir("/Applications");
+   struct dirent *e;
+   int count = 0;
+   while (d && (e = readdir(d)) && count < MAX_APPS) {
+      size_t len = strlen(e->d_name);
+      char mark[320];
+      if (len < 5 || len >= 240 || strchr(e->d_name, '/') || strcmp(e->d_name + len - 4, ".app") != 0)
+         continue;
+      snprintf(mark, sizeof(mark), "/Applications/%s/" APP_MARK, e->d_name);
+      if (access(mark, F_OK) == 0) {
+         snprintf(names[count], 256, "%s", e->d_name);
+         count++;
+      }
+   }
+   if (d)
+      closedir(d);
+   if (count > 1)
+      qsort(names, (size_t)count, sizeof(names[0]), cmp_app_name);
+   return count;
+}
+
+static int
+apps_known_matches(char names[MAX_APPS][256], int count)
+{
+   FILE *f = fopen(APPS_KNOWN, "r");
+   if (!f)
+      return 0;
+   char line[256];
+   int idx = 0, match = 1;
+   while (fgets(line, sizeof(line), f)) {
+      line[strcspn(line, "\r\n")] = 0;
+      if (line[0] == 0)
+         continue;
+      if (idx >= count || strcmp(line, names[idx]) != 0) {
+         match = 0;
+         break;
+      }
+      idx++;
+   }
+   fclose(f);
+   return match && idx == count;
+}
+
+static void
+write_apps_known(char names[MAX_APPS][256], int count)
+{
+   FILE *f = fopen(APPS_KNOWN, "w");
+   if (!f)
+      return;
+   for (int i = 0; i < count; i++)
+      fprintf(f, "%s\n", names[i]);
+   fclose(f);
+}
 
 static void
 queue_status(const char *msg)
@@ -799,6 +864,26 @@ stage_apps_from_dir(const char *src_dir, int set_perms, char paths[MAX_APPS][320
    return n;
 }
 
+static void
+stage_dropped_apps_early(void)
+{
+   if (access(APPS_DIR ".ready", F_OK) == 0) {
+      static char paths[MAX_APPS][320];
+      char *args[MAX_APPS + 3] = { DROP_DIR "autorun", "--register-apps" };
+      int n = stage_apps_from_dir(APPS_DIR, 0, paths, args, NULL, 0);
+      unlink(APPS_DIR ".ready");
+      if (n > 0)
+         unlink(APPS_KNOWN);
+   }
+   char names[MAX_APPS][256];
+   int count = collect_our_apps(names);
+   if (count > 0 && !apps_known_matches(names, count)) {
+      herodrm_log("hero-run: apps: %d installed app(s) pending registration; resetting LaunchServices DB", count);
+      unlink(LS_DB_GONE);
+      apps_need_register = 1;
+   }
+}
+
 static int
 spawn_ls_action(char *const args[])
 {
@@ -827,6 +912,9 @@ handle_live_install(void)
    name = name ? name + 1 : paths[0];
    char msg[256];
    if (rc == 0) {
+      char names[MAX_APPS][256];
+      int count = collect_our_apps(names);
+      write_apps_known(names, count);
       if (n == 1)
          snprintf(msg, sizeof(msg), "OK: Kuruldu: %s", name);
       else
@@ -869,10 +957,14 @@ handle_live_remove(void)
    (void)spawn_ls_action(args);
    int r = remove_tree(path);
    char msg[256];
-   if (r == 0)
+   if (r == 0) {
+      char names[MAX_APPS][256];
+      int count = collect_our_apps(names);
+      write_apps_known(names, count);
       snprintf(msg, sizeof(msg), "OK: Kaldirildi: %s", name);
-   else
+   } else {
       snprintf(msg, sizeof(msg), "ERR: Silinemedi (%s: %s)", name, strerror(errno));
+   }
    queue_status(msg);
 }
 
@@ -910,23 +1002,29 @@ install_apps(void *unused)
    static char paths[MAX_APPS][320];
    char *args[MAX_APPS + 3] = { DROP_DIR "autorun", "--register-apps" };
    (void)unused;
-   for (int i = 0; i < 60 && access(APPS_DIR ".ready", F_OK) != 0 && !census_over; i++)
-      sleep(2);
-   if (access(APPS_DIR ".ready", F_OK) == 0) {
-      int n = stage_apps_from_dir(APPS_DIR, 0, paths, args, NULL, 0);
-      unlink(APPS_DIR ".ready");
-      if (n > 0) {
-         /* (boot-apps1) Not before the census has run the LS migrator. */
-         for (int i = 0; i < 600 && !census_over; i++)
-            sleep(1);
-         if (spawn_ls_action(args) != 0) {
+   for (int i = 0; i < 600 && !census_over; i++)
+      sleep(1);
+   if (apps_need_register || access(APPS_DIR ".ready", F_OK) == 0) {
+      if (access(APPS_DIR ".ready", F_OK) == 0) {
+         stage_apps_from_dir(APPS_DIR, 0, paths, args, NULL, 0);
+         unlink(APPS_DIR ".ready");
+      }
+      char names[MAX_APPS][256];
+      int count = collect_our_apps(names);
+      if (count > 0) {
+         for (int i = 0; i < count; i++) {
+            snprintf(paths[i], sizeof(paths[i]), "/Applications/%s", names[i]);
+            args[2 + i] = paths[i];
+         }
+         args[2 + count] = NULL;
+         if (spawn_ls_action(args) == 0) {
+            write_apps_known(names, count);
+         } else {
             unlink(LS_DB_GONE);
             herodrm_log("hero-run: apps: not registered now; the next boot makes LaunchServices' database anew");
          }
       }
    }
-   for (int i = 0; i < 600 && !census_over; i++)
-      sleep(1);
    herodrm_log("hero-run: live queue active at %s", QUEUE_DIR);
    for (;;) {
       if (access(QUEUE_INSTALL_DIR ".ready", F_OK) == 0)
@@ -964,7 +1062,7 @@ register_apps(int argc, char **argv, int unregister)
       if (workspace && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(workspace, sel_registerName("respondsToSelector:"), sel))
          ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, sel, url);
       herodrm_log("hero-run: app %s: %s=%d ws=%d", argv[i], unregister ? "unreg" : "LSRegisterURL", status[i - 2], ok);
-      failed += status[i - 2] != 0 && !ok;
+      failed += !ok;
    }
    /* No rebuild of the whole database here (boot-apps1: it never ended); the caller has the next boot do it. */
    objc_autoreleasePoolPop(pool);
@@ -1017,6 +1115,7 @@ main(int main_argc, char **main_argv)
    install_audio_plugin();
    reduce_transparency();
    remove_listed_apps();
+   stage_dropped_apps_early();
    remove_ls_db_once();
    remove_mg_cache_once();
    wallpapers_for_this_screen();

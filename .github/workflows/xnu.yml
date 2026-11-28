@@ -102,6 +102,21 @@ jobs:
           set -o pipefail
           bash build.sh 2>&1 | tee ../build.log
 
+      - name: Check for skipped numbered patches
+        if: success()
+        run: |
+          test -f build.log || exit 0
+          python3 - build.log <<'PY'
+          import re, sys
+          clean = re.sub(r'\x1b\[[0-9;]*m', '', open(sys.argv[1], errors='replace').read())
+          hits = [l.strip() for l in clean.splitlines() if re.search(r'Skipping patch .*/0[0-9]{3}-', l)]
+          if hits:
+              for h in hits:
+                  print('::error title=skipped patch::' + h.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+              sys.exit(1)
+          print('All numbered patches applied cleanly.')
+          PY
+
       # Logs need a GitHub sign-in to read; check-run annotations are public.
       # Publish the first errors and the log tail so failures can be read
       # through the API (repos/.../check-runs/<job>/annotations).

@@ -1,7 +1,7 @@
 diff --git a/bsd/conf/files b/bsd/conf/files
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -115,6 +115,7 @@ bsd/dev/sweet_sta.c			standard
+@@ -115,5 +115,6 @@ bsd/dev/sweet_sta.c			standard
  bsd/dev/sweet_net.c			standard
  bsd/dev/sweet_apple80211.c		standard
 +bsd/dev/herolte_modem.c			standard

@@ -450,7 +450,7 @@ index 7620c41..883a20f 100644
 +	static const char *const bg_hogs[] = {
 +		"chronod", "duetexpertd", "mobileassetd", "dasd",
 +		"routined", "suggestd", "coreduetd", "symptomsd",
-+		"biomed", "contextstored",
++		"biomed", "contextstored", "nsurlsessiond", "pkd", "geod",
 +	};
 +	if (widget_pct < 0) {
 +		widget_pct = 8;
