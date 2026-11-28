@@ -671,7 +671,11 @@ widgets_to_background(void *unused)
 #define QUEUE_INSTALL_DIR QUEUE_DIR "install/"
 #define QUEUE_REMOVE_FILE QUEUE_DIR "remove.txt"
 #define QUEUE_WIFI_FILE QUEUE_DIR "wifi.txt"
+#define QUEUE_POWER_FILE QUEUE_DIR "power.txt"
+#define QUEUE_PREFS_FILE QUEUE_DIR "prefs.txt"
 #define QUEUE_STATUS_FILE QUEUE_DIR "status.txt"
+#define HERO_RB_AUTOBOOT 0
+#define HERO_RB_HALT 0x08
 static volatile int census_over;        /* set by main when the census child (and its LS migrator) has ended */
 static volatile int apps_need_register;
 #define APP_MARK ".herolte-app"
@@ -755,6 +759,7 @@ queue_status(const char *msg)
 static void
 queue_init_dirs(void)
 {
+   chmod(DROP_DIR, 0777);
    mkdir(QUEUE_DIR, 0777);
    chmod(QUEUE_DIR, 0777);
    mkdir(QUEUE_INSTALL_DIR, 0777);
@@ -996,6 +1001,109 @@ handle_live_wifi(void)
    queue_status("OK: Wi-Fi kaydedildi (yeniden baslatmada aktif)");
 }
 
+static void
+write_herolte_ctl(const char *cmd)
+{
+   int fd = open("/dev/herolte_ctl", O_WRONLY);
+   if (fd >= 0) {
+      ssize_t w = write(fd, cmd, strlen(cmd));
+      (void)w;
+      close(fd);
+   }
+}
+
+static void
+handle_live_power(void)
+{
+   FILE *f = fopen(QUEUE_POWER_FILE, "r");
+   char cmd[64] = "";
+   if (f) {
+      if (!fgets(cmd, sizeof(cmd), f))
+         cmd[0] = 0;
+      fclose(f);
+   }
+   unlink(QUEUE_POWER_FILE);
+   cmd[strcspn(cmd, "\r\n\t ")] = 0;
+   if (!cmd[0])
+      return;
+
+   int is_halt = (strcmp(cmd, "poweroff") == 0);
+   int is_reboot = (strcmp(cmd, "reboot") == 0);
+   int is_recovery = (strcmp(cmd, "recovery") == 0);
+   if (!is_halt && !is_reboot && !is_recovery) {
+      queue_status("ERR: Bilinmeyen guc komutu");
+      return;
+   }
+
+   if (is_recovery) {
+      write_herolte_ctl("reboot_mode=recovery\n");
+      queue_status("OK: TWRP Recovery moduna geciliyor...");
+   } else if (is_reboot) {
+      write_herolte_ctl("reboot_mode=normal\n");
+      queue_status("OK: Sistem yeniden baslatiliyor...");
+   } else {
+      queue_status("OK: Cihaz kapatiliyor...");
+   }
+
+   sync();
+   usleep(400000);
+   int (*rb)(int) = (int (*)(int))dlsym(RTLD_DEFAULT, "reboot");
+   if (rb)
+      rb(is_halt ? HERO_RB_HALT : HERO_RB_AUTOBOOT);
+   sleep(1);
+   if (is_halt)
+      write_herolte_ctl("power_now=poweroff\n");
+   else if (is_recovery)
+      write_herolte_ctl("power_now=recovery\n");
+   else
+      write_herolte_ctl("power_now=reboot\n");
+}
+
+static void
+handle_live_prefs(void)
+{
+   FILE *f = fopen(QUEUE_PREFS_FILE, "r");
+   char line[128] = "";
+   if (f) {
+      if (!fgets(line, sizeof(line), f))
+         line[0] = 0;
+      fclose(f);
+   }
+   unlink(QUEUE_PREFS_FILE);
+   line[strcspn(line, "\r\n\t ")] = 0;
+   if (strncmp(line, "reduce_transparency=", 20) != 0)
+      return;
+
+   int enable = (line[20] == '1');
+   void *pool = objc_autoreleasePoolPush();
+   const char *plist = "/private/var/mobile/Library/Preferences/com.apple.Accessibility.plist";
+   id path = nsstring(plist);
+   id dict = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("NSMutableDictionary"),
+      sel_registerName("dictionaryWithContentsOfFile:"), path);
+   if (!dict)
+      dict = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMutableDictionary"), sel_registerName("dictionary"));
+   id val = ((id (*)(id, SEL, signed char))objc_msgSend)((id)objc_getClass("NSNumber"),
+      sel_registerName("numberWithBool:"), enable ? 1 : 0);
+   ((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel_registerName("setObject:forKey:"),
+      val, nsstring("EnhancedBackgroundContrastEnabled"));
+   ((void (*)(id, SEL, id, id))objc_msgSend)(dict, sel_registerName("setObject:forKey:"),
+      val, nsstring("EnhanceBackgroundContrast"));
+   ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(dict, sel_registerName("writeToFile:atomically:"), path, YES);
+   objc_autoreleasePoolPop(pool);
+   if (chown(plist, 501, 501) != 0) {}
+   chmod(plist, 0600);
+
+   void *ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
+   void (*set_ebc)(unsigned char) = ax ? (void (*)(unsigned char))dlsym(ax, "_AXSSetEnhanceBackgroundContrastEnabled") : NULL;
+   if (set_ebc)
+      set_ebc((unsigned char)(enable ? 1 : 0));
+   uint32_t (*np)(const char *) = (uint32_t (*)(const char *))dlsym(RTLD_DEFAULT, "notify_post");
+   if (np)
+      np("com.apple.accessibility.reduce.transparency.status");
+
+   queue_status(enable ? "OK: Seffafligi Azalt acildi" : "OK: Seffafligi Azalt kapatildi");
+}
+
 static void *
 install_apps(void *unused)
 {
@@ -1027,13 +1135,17 @@ install_apps(void *unused)
    }
    herodrm_log("hero-run: live queue active at %s", QUEUE_DIR);
    for (;;) {
+      if (access(QUEUE_POWER_FILE, F_OK) == 0)
+         handle_live_power();
+      if (access(QUEUE_PREFS_FILE, F_OK) == 0)
+         handle_live_prefs();
       if (access(QUEUE_INSTALL_DIR ".ready", F_OK) == 0)
          handle_live_install();
       if (access(QUEUE_REMOVE_FILE, F_OK) == 0)
          handle_live_remove();
       if (access(QUEUE_WIFI_FILE, F_OK) == 0)
          handle_live_wifi();
-      sleep(2);
+      sleep(1);
    }
    return NULL;
 }

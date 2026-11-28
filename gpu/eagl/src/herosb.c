@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
@@ -37,12 +38,28 @@ static id picture;
 static bool gestures_on;
 static int status_bar_kept, status_bar_asked, status_bar_replaced;
 static unsigned rounds;
+static time_t last_wp_mtime;
+static off_t last_wp_size;
+static int last_wp_off = -1;
+static bool picture_dirty;
 
 static void
-give_picture(id window, bool behind_all)
+remove_picture(id window)
 {
-   if (((id (*)(id, SEL, long))objc_msgSend)(window, sel_registerName("viewWithTag:"), VIEW_TAG))
-      return;
+   id old = ((id (*)(id, SEL, long))objc_msgSend)(window, sel_registerName("viewWithTag:"), VIEW_TAG);
+   if (old)
+      ((void (*)(id, SEL))objc_msgSend)(old, sel_registerName("removeFromSuperview"));
+}
+
+static void
+give_picture(id window, bool behind_all, bool force_replace)
+{
+   id existing = ((id (*)(id, SEL, long))objc_msgSend)(window, sel_registerName("viewWithTag:"), VIEW_TAG);
+   if (existing) {
+      if (!force_replace)
+         return;
+      ((void (*)(id, SEL))objc_msgSend)(existing, sel_registerName("removeFromSuperview"));
+   }
    id view = ((id (*)(id, SEL, id))objc_msgSend)(send0((id)objc_getClass("UIImageView"), "alloc"),
       sel_registerName("initWithImage:"), picture);
    rect_t bounds = ((rect_t (*)(id, SEL))objc_msgSend)(window, sel_registerName("bounds"));
@@ -55,24 +72,78 @@ give_picture(id window, bool behind_all)
       ((void (*)(id, SEL, id, long))objc_msgSend)(window, sel_registerName("insertSubview:atIndex:"), view, 0);
    else
       ((void (*)(id, SEL, id))objc_msgSend)(window, sel_registerName("addSubview:"), view);
-   herodrm_log("herosb: picture in %s, %.0f x %.0f", object_getClassName(window), bounds.w, bounds.h);
+   ((void (*)(id, SEL))objc_msgSend)(view, sel_registerName("release"));
+   if (force_replace || rounds <= 6)
+      herodrm_log("herosb: picture in %s, %.0f x %.0f", object_getClassName(window), bounds.w, bounds.h);
+}
+
+static id
+load_wallpaper_image(const char *path)
+{
+   Class nsdata = objc_getClass("NSData");
+   Class uiimg = objc_getClass("UIImage");
+   if (!nsdata || !uiimg)
+      return nil;
+   id data = ((id (*)(id, SEL, id))objc_msgSend)((id)nsdata, sel_registerName("dataWithContentsOfFile:"), nsstring(path));
+   if (!data)
+      return nil;
+   return ((id (*)(id, SEL, id))objc_msgSend)((id)uiimg, sel_registerName("imageWithData:"), data);
 }
 
 static void
 look_at_windows(void *unused)
 {
+   (void)unused;
    rounds++;
    Class windows_class = objc_getClass("UIWindow");
    SEL all = sel_registerName("allWindowsIncludingInternalWindows:onlyVisibleWindows:");
    id windows = windows_class && class_respondsToSelector(object_getClass((id)windows_class), all) ?
       ((id (*)(id, SEL, BOOL, BOOL))objc_msgSend)((id)windows_class, all, YES, NO) : nil;
-   if (!picture && objc_getClass("UIImage")) {
-      picture = ((id (*)(id, SEL, id))objc_msgSend)((id)objc_getClass("UIImage"), sel_registerName("imageWithContentsOfFile:"),
-         nsstring(DROP_DIR "wallpaper.png"));
-      if (picture)
-         send0(picture, "retain");
-   }
    size_t count = windows ? ((size_t (*)(id, SEL))objc_msgSend)(windows, sel_registerName("count")) : 0;
+
+   int wp_off = (access(DROP_DIR "wallpaper.off", F_OK) == 0);
+   if (wp_off) {
+      if (last_wp_off != 1) {
+         for (size_t i = 0; i < count; i++) {
+            id window = ((id (*)(id, SEL, size_t))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), i);
+            const char *name = object_getClassName(window);
+            if (strstr(name, "Wallpaper") || strcmp(name, "SBHomeScreenWindow") == 0)
+               remove_picture(window);
+         }
+         if (picture) {
+            ((void (*)(id, SEL))objc_msgSend)(picture, sel_registerName("release"));
+            picture = nil;
+         }
+         last_wp_off = 1;
+         last_wp_mtime = 0;
+         last_wp_size = 0;
+         picture_dirty = false;
+         herodrm_log("herosb: wallpaper hidden (wallpaper.off)");
+      }
+      dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);
+      return;
+   }
+
+   struct stat st;
+   bool have_file = (stat(DROP_DIR "wallpaper.png", &st) == 0 && st.st_size > 0);
+   bool need_reload = (last_wp_off == 1) ||
+      (have_file && (!picture || st.st_mtime != last_wp_mtime || st.st_size != last_wp_size));
+   if (need_reload && have_file) {
+      id next_pic = load_wallpaper_image(DROP_DIR "wallpaper.png");
+      if (next_pic) {
+         if (picture)
+            ((void (*)(id, SEL))objc_msgSend)(picture, sel_registerName("release"));
+         picture = send0(next_pic, "retain");
+         if (last_wp_mtime != 0 || last_wp_off == 1)
+            herodrm_log("herosb: wallpaper reloaded (%lld bytes, mtime=%lld)",
+               (long long)st.st_size, (long long)st.st_mtime);
+         last_wp_mtime = st.st_mtime;
+         last_wp_size = st.st_size;
+         picture_dirty = true;
+      }
+   }
+   last_wp_off = 0;
+
    if (rounds == 1 || rounds == 6)
       herodrm_log("herosb: round %u, %zu windows, picture %d, gestures %d, status bar hooks %d asked %d replaced %d", rounds, count, picture != nil, gestures_on, status_bar_kept, status_bar_asked, status_bar_replaced);
    for (size_t i = 0; picture && i < count; i++) {
@@ -81,12 +152,13 @@ look_at_windows(void *unused)
       if (rounds == 6)
          herodrm_log("herosb: window %s", name);
       if (strstr(name, "Wallpaper"))
-         give_picture(window, false);
+         give_picture(window, false, picture_dirty);
       else if (strcmp(name, "SBHomeScreenWindow") == 0)
-         give_picture(window, true);
+         give_picture(window, true, picture_dirty);
    }
-   if (rounds < 60)
-      dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);
+   picture_dirty = false;
+   long long delay_s = (rounds < 10) ? 2 : 3;
+   dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, delay_s * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);
 }
 
 /*
@@ -365,7 +437,5 @@ herosb_start(void)
       ask_for_gestures();
    else
       clear_status_bar_override();
-   if (access(DROP_DIR "wallpaper.off", F_OK) == 0)
-      return;
-   dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);
+   dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), NULL, look_at_windows);
 }

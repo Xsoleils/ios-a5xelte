@@ -13,7 +13,14 @@
 #include <objc/runtime.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CRASH_LOG_PATH "/private/var/herolte/last-crashes.log"
 
 extern void herodrm_log(const char *format, ...);
 extern void NSSetUncaughtExceptionHandler(void (*handler)(id));
@@ -28,11 +35,36 @@ text_of(id object)
 }
 
 static void
+append_crash_log(const char *tag, const char *detail)
+{
+   struct stat st;
+   const char *mode = (stat(CRASH_LOG_PATH, &st) == 0 && st.st_size > 32768) ? "w" : "a";
+   FILE *f = fopen(CRASH_LOG_PATH, mode);
+   if (!f)
+      return;
+   time_t now = time(NULL);
+   struct tm tm_now;
+   char ts[32] = "0000-00-00 00:00:00";
+   if (localtime_r(&now, &tm_now))
+      strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm_now);
+   const char *prog = getprogname();
+   fprintf(f, "[%s] %s(%d) [%s]: %s\n", ts, prog ? prog : "?", (int)getpid(),
+      tag ? tag : "crash", detail ? detail : "");
+   fclose(f);
+   chmod(CRASH_LOG_PATH, 0666);
+}
+
+static void
 uncaught(id exception)
 {
    id name = ((id (*)(id, SEL))objc_msgSend)(exception, sel_registerName("name"));
    id reason = ((id (*)(id, SEL))objc_msgSend)(exception, sel_registerName("reason"));
-   herodrm_log("%s: uncaught %s: %s", getprogname(), text_of(name), text_of(reason));
+   const char *n = text_of(name);
+   const char *r = text_of(reason);
+   char buf[512];
+   snprintf(buf, sizeof(buf), "%s: %s", n, r);
+   append_crash_log("NSException", buf);
+   herodrm_log("%s: uncaught %s: %s", getprogname(), n, r);
 }
 
 static id
@@ -60,16 +92,63 @@ static id (*ci_init_original)(id, SEL, id);
 static id ci_software_key;
 
 static id
-ci_init(id self, SEL command, id options)
+merge_sw_options(id options)
 {
    id all = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSMutableDictionary"), sel_registerName("dictionary"));
    if (options != nil) {
       ((void (*)(id, SEL, id))objc_msgSend)(all, sel_registerName("addEntriesFromDictionary:"), options);
    }
-   id yes = ((id (*)(id, SEL, signed char))objc_msgSend)((id)objc_getClass("NSNumber"), sel_registerName("numberWithBool:"), 1);
-   ((void (*)(id, SEL, id, id))objc_msgSend)(all, sel_registerName("setObject:forKey:"), yes, ci_software_key);
-   return ci_init_original(self, command, all);
+   if (ci_software_key != nil) {
+      id yes = ((id (*)(id, SEL, signed char))objc_msgSend)((id)objc_getClass("NSNumber"), sel_registerName("numberWithBool:"), 1);
+      ((void (*)(id, SEL, id, id))objc_msgSend)(all, sel_registerName("setObject:forKey:"), yes, ci_software_key);
+   }
+   return all;
 }
+
+static id
+ci_init(id self, SEL command, id options)
+{
+   (void)command;
+   return ci_init_original(self, sel_registerName("initWithOptions:"), merge_sw_options(options));
+}
+
+static id
+ci_init_noopts(id self, SEL command)
+{
+   (void)command;
+   return ci_init_original(self, sel_registerName("initWithOptions:"), merge_sw_options(nil));
+}
+
+static id
+ci_init_obj(id self, SEL command, id unused_obj)
+{
+   (void)command;
+   (void)unused_obj;
+   return ci_init_original(self, sel_registerName("initWithOptions:"), merge_sw_options(nil));
+}
+
+static id
+ci_init_obj_opts(id self, SEL command, id unused_obj, id options)
+{
+   (void)command;
+   (void)unused_obj;
+   return ci_init_original(self, sel_registerName("initWithOptions:"), merge_sw_options(options));
+}
+
+static id
+ci_ctx_new(id cls, id options)
+{
+   if (!ci_init_original)
+      return nil;
+   id inst = ((id (*)(id, SEL))objc_msgSend)(cls, sel_registerName("alloc"));
+   inst = ci_init_original(inst, sel_registerName("initWithOptions:"), merge_sw_options(options));
+   return inst ? ((id (*)(id, SEL))objc_msgSend)(inst, sel_registerName("autorelease")) : nil;
+}
+
+static id ci_ctx(id cls, SEL cmd) { (void)cmd; return ci_ctx_new(cls, nil); }
+static id ci_ctx_opts(id cls, SEL cmd, id opts) { (void)cmd; return ci_ctx_new(cls, opts); }
+static id ci_ctx_obj(id cls, SEL cmd, id obj) { (void)cmd; (void)obj; return ci_ctx_new(cls, nil); }
+static id ci_ctx_obj_opts(id cls, SEL cmd, id obj, id opts) { (void)cmd; (void)obj; return ci_ctx_new(cls, opts); }
 
 /*
  * Photos asserts that its data source has one section, and with no library it has none. Only that failure is let by, as a
@@ -90,6 +169,7 @@ assert_failed(id self, SEL command, SEL method, id object, id file, long line, i
       herodrm_log("%s: assertion let by: %s", getprogname(), text_of(text));
       return;
    }
+   append_crash_log("NSAssertion", text_of(text));
    id percent = ((id (*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"),
       sel_registerName("stringWithUTF8String:"), "%@");
    assert_original(self, command, method, object, file, line, percent, text);
@@ -132,6 +212,7 @@ preview_for_view(id self, SEL command, id view)
 __attribute__((constructor)) static void
 install(void)
 {
+   setenv("CI_USE_SOFTWARE_RENDERER", "1", 1);
    if (strcmp(getprogname(), "PosterBoard") == 0) {
       dlopen("/System/Library/PrivateFrameworks/PosterBoard.framework/PosterBoard", RTLD_LAZY);
       Method preview = class_getInstanceMethod(objc_getClass("PBFHomeScreenPreviewImageBuilder"), sel_registerName("_imageForView:"));
@@ -154,12 +235,53 @@ install(void)
    }
    void *core_image = dlopen("/System/Library/Frameworks/CoreImage.framework/CoreImage", RTLD_LAZY);
    id *key = core_image ? dlsym(core_image, "kCIContextUseSoftwareRenderer") : NULL;
-   Method init = class_getInstanceMethod(objc_getClass("CIContext"), sel_registerName("initWithOptions:"));
+   Class ci_cls = objc_getClass("CIContext");
+   Method init = ci_cls ? class_getInstanceMethod(ci_cls, sel_registerName("initWithOptions:")) : NULL;
+   int ci_hooks = 0;
    if (key != NULL && init != NULL) {
       ci_software_key = *key;
       ci_init_original = (id (*)(id, SEL, id))method_setImplementation(init, (IMP)ci_init);
+      ci_hooks++;
+      Method m;
+      if ((m = class_getInstanceMethod(ci_cls, sel_registerName("init")))) {
+         method_setImplementation(m, (IMP)ci_init_noopts);
+         ci_hooks++;
+      }
+      if ((m = class_getInstanceMethod(ci_cls, sel_registerName("initWithEAGLContext:")))) {
+         method_setImplementation(m, (IMP)ci_init_obj);
+         ci_hooks++;
+      }
+      if ((m = class_getInstanceMethod(ci_cls, sel_registerName("initWithEAGLContext:options:")))) {
+         method_setImplementation(m, (IMP)ci_init_obj_opts);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("context")))) {
+         method_setImplementation(m, (IMP)ci_ctx);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("contextWithOptions:")))) {
+         method_setImplementation(m, (IMP)ci_ctx_opts);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("contextWithEAGLContext:")))) {
+         method_setImplementation(m, (IMP)ci_ctx_obj);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("contextWithEAGLContext:options:")))) {
+         method_setImplementation(m, (IMP)ci_ctx_obj_opts);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("contextWithMTLDevice:")))) {
+         method_setImplementation(m, (IMP)ci_ctx_obj);
+         ci_hooks++;
+      }
+      if ((m = class_getClassMethod(ci_cls, sel_registerName("contextWithMTLDevice:options:")))) {
+         method_setImplementation(m, (IMP)ci_ctx_obj_opts);
+         ci_hooks++;
+      }
    }
-   herodrm_log("%s: libheroapp: CoreImage %s", getprogname(), ci_init_original ? "in software" : "as it was");
+   herodrm_log("%s: libheroapp: CoreImage %s (hooks=%d)", getprogname(),
+      ci_init_original ? "in software" : "as it was", ci_hooks);
    Method assertion = class_getInstanceMethod(objc_getClass("NSAssertionHandler"),
       sel_registerName("handleFailureInMethod:object:file:lineNumber:description:"));
    if (assertion != NULL) {
