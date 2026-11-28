@@ -22,6 +22,7 @@ extern void NSSetUncaughtExceptionHandler(void (*handler)(id));
 #include <objc/runtime.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -619,6 +620,7 @@ to_background(const char *name)
    static const char *const parts[] = {
       "Widge", "symptomsd", "NewsToday", "chronod", "dasd", "duetexpertd", "geod", "coreduetd", "Spotlight",
       "mobileassetd", "nsurlsessiond", "pkd", "trustd", "suggestd", "routined", "contextstored", "biomed",
+      "MailWidget", "MusicWidgets", "PassbookWidgets",
    };
    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
       if (strstr(name, parts[i]))
@@ -664,9 +666,71 @@ widgets_to_background(void *unused)
  * nothing here can decrypt them.
  */
 #define APPS_DIR DROP_DIR "apps/"
+#define QUEUE_DIR DROP_DIR "queue/"
+#define QUEUE_INSTALL_DIR QUEUE_DIR "install/"
+#define QUEUE_REMOVE_FILE QUEUE_DIR "remove.txt"
+#define QUEUE_WIFI_FILE QUEUE_DIR "wifi.txt"
+#define QUEUE_STATUS_FILE QUEUE_DIR "status.txt"
 static volatile int census_over;        /* set by main when the census child (and its LS migrator) has ended */
 #define APP_MARK ".herolte-app"
 #define MAX_APPS 32
+
+static void
+queue_status(const char *msg)
+{
+   FILE *f = fopen(QUEUE_STATUS_FILE, "w");
+   if (f) {
+      fprintf(f, "%s\n", msg);
+      fclose(f);
+      chmod(QUEUE_STATUS_FILE, 0666);
+   }
+   herodrm_log("hero-run: queue: %s", msg);
+}
+
+static void
+queue_init_dirs(void)
+{
+   mkdir(QUEUE_DIR, 0777);
+   chmod(QUEUE_DIR, 0777);
+   mkdir(QUEUE_INSTALL_DIR, 0777);
+   chmod(QUEUE_INSTALL_DIR, 0777);
+}
+
+static void
+chmod_macho_tree(const char *path)
+{
+   struct stat st;
+   if (lstat(path, &st) != 0)
+      return;
+   if (S_ISDIR(st.st_mode)) {
+      chmod(path, 0755);
+      DIR *d = opendir(path);
+      struct dirent *e;
+      while (d && (e = readdir(d))) {
+         char child[1024];
+         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+            continue;
+         snprintf(child, sizeof(child), "%s/%s", path, e->d_name);
+         chmod_macho_tree(child);
+      }
+      if (d)
+         closedir(d);
+      return;
+   }
+   if (!S_ISREG(st.st_mode))
+      return;
+   unsigned char hdr[4] = { 0 };
+   int fd = open(path, O_RDONLY);
+   ssize_t rd = fd >= 0 ? read(fd, hdr, 4) : 0;
+   if (fd >= 0)
+      close(fd);
+   uint32_t le = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
+   uint32_t be = ((uint32_t)hdr[0] << 24) | ((uint32_t)hdr[1] << 16) | ((uint32_t)hdr[2] << 8) | (uint32_t)hdr[3];
+   if (rd == 4 && (le == 0xfeedfacfu || le == 0xfeedfaceu || be == 0xcafebabeu || be == 0xcafebabfu))
+      chmod(path, 0755);
+   else
+      chmod(path, 0644);
+}
 
 static int
 remove_tree(const char *path)
@@ -690,70 +754,194 @@ remove_tree(const char *path)
    return rmdir(path);
 }
 
-static void *
-install_apps(void *unused)
+static int
+stage_apps_from_dir(const char *src_dir, int set_perms, char paths[MAX_APPS][320], char *args[MAX_APPS + 3], char *err_name, size_t err_sz)
 {
-   static char paths[MAX_APPS][320];
-   char *args[MAX_APPS + 3] = { DROP_DIR "autorun", "--register-apps" };
-   int n = 0;
-   (void)unused;
-   for (int i = 0; i < 120 && access(APPS_DIR ".ready", F_OK) != 0; i++)
-      sleep(5);
-   if (access(APPS_DIR ".ready", F_OK) != 0)
-      return NULL;
-   DIR *d = opendir(APPS_DIR);
+   DIR *d = opendir(src_dir);
    struct dirent *e;
+   int n = 0;
    while (d && (e = readdir(d)) && n < MAX_APPS) {
       size_t len = strlen(e->d_name);
       char from[320], mark[360];
       struct stat st;
-      if (len < 5 || strcmp(e->d_name + len - 4, ".app") != 0)
+      if (len < 5 || strchr(e->d_name, '/') || strcmp(e->d_name + len - 4, ".app") != 0)
          continue;
-      snprintf(from, sizeof(from), APPS_DIR "%s", e->d_name);
+      snprintf(from, sizeof(from), "%s%s", src_dir, e->d_name);
       snprintf(paths[n], sizeof(paths[n]), "/Applications/%s", e->d_name);
       snprintf(mark, sizeof(mark), "%s/" APP_MARK, paths[n]);
       if (lstat(paths[n], &st) == 0) {
          if (access(mark, F_OK) != 0) {
             herodrm_log("hero-run: app %s: /Applications has one of its own by that name; left alone", e->d_name);
+            if (err_name && !err_name[0])
+               snprintf(err_name, err_sz, "ERR: Apple sistem uygulamasi uzerine yazilamaz (%s)", e->d_name);
             continue;
          }
          remove_tree(paths[n]);
       }
       if (rename(from, paths[n]) != 0) {
          herodrm_log("hero-run: app %s: cannot move it: %s", e->d_name, strerror(errno));
+         if (err_name && !err_name[0])
+            snprintf(err_name, err_sz, "ERR: Tasinamadi (%s: %s)", e->d_name, strerror(errno));
          continue;
       }
-      close(open(mark, O_WRONLY | O_CREAT, 0644));
+      if (set_perms)
+         chmod_macho_tree(paths[n]);
+      int mfd = open(mark, O_WRONLY | O_CREAT, 0644);
+      if (mfd >= 0)
+         close(mfd);
       herodrm_log("hero-run: app %s: put in /Applications", e->d_name);
       args[2 + n] = paths[n];
       n++;
    }
    if (d)
       closedir(d);
-   unlink(APPS_DIR ".ready");
    args[2 + n] = NULL;
-   if (n == 0)
-      return NULL;
-   /* (boot-apps1) Not before the census has run the LS migrator: at 20 s LSRegisterURL failed (-1) and the rebuild
-    * then asked of lsd never ended, nor did SpringBoard's wait for it. */
-   for (int i = 0; i < 600 && !census_over; i++)
-      sleep(1);
+   return n;
+}
+
+static int
+spawn_ls_action(char *const args[])
+{
    pid_t pid;
    int status = 0, err = posix_spawn(&pid, args[0], NULL, NULL, args, environ);
    if (err == 0)
       waitpid(pid, &status, 0);
-   herodrm_log("hero-run: apps: %d given to LaunchServices by pid %d, spawn %d, status %#x", n, err ? -1 : pid, err,
-      status);
-   if (err || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-      /* lsd finds what is in /Applications when it builds its database: the next boot's does. */
+   herodrm_log("hero-run: apps: %s by pid %d, spawn %d, status %#x", args[1], err ? -1 : pid, err, status);
+   return (err == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+}
+
+static void
+handle_live_install(void)
+{
+   static char paths[MAX_APPS][320];
+   char *args[MAX_APPS + 3] = { DROP_DIR "autorun", "--register-apps" };
+   char err_msg[256] = "";
+   int n = stage_apps_from_dir(QUEUE_INSTALL_DIR, 1, paths, args, err_msg, sizeof(err_msg));
+   unlink(QUEUE_INSTALL_DIR ".ready");
+   if (n == 0) {
+      queue_status(err_msg[0] ? err_msg : "ERR: Kurulacak gecerli .app bulunamadi");
+      return;
+   }
+   int rc = spawn_ls_action(args);
+   const char *name = strrchr(paths[0], '/');
+   name = name ? name + 1 : paths[0];
+   char msg[256];
+   if (rc == 0) {
+      if (n == 1)
+         snprintf(msg, sizeof(msg), "OK: Kuruldu: %s", name);
+      else
+         snprintf(msg, sizeof(msg), "OK: %d uygulama kuruldu", n);
+   } else {
       unlink(LS_DB_GONE);
-      herodrm_log("hero-run: apps: not registered now; the next boot makes LaunchServices' database anew");
+      snprintf(msg, sizeof(msg), "OK: Kuruldu (sonraki acilista kaydolacak): %s", name);
+   }
+   queue_status(msg);
+}
+
+static void
+handle_live_remove(void)
+{
+   FILE *f = fopen(QUEUE_REMOVE_FILE, "r");
+   char name[256] = "";
+   if (!f || !fgets(name, sizeof(name), f)) {
+      if (f)
+         fclose(f);
+      unlink(QUEUE_REMOVE_FILE);
+      queue_status("ERR: Kaldirilacak uygulama adi bos");
+      return;
+   }
+   fclose(f);
+   unlink(QUEUE_REMOVE_FILE);
+   name[strcspn(name, "\r\n")] = 0;
+   size_t len = strlen(name);
+   if (len < 5 || strchr(name, '/') || strcmp(name + len - 4, ".app") != 0) {
+      queue_status("ERR: Gecersiz uygulama adi");
+      return;
+   }
+   char path[320], mark[360];
+   snprintf(path, sizeof(path), "/Applications/%s", name);
+   snprintf(mark, sizeof(mark), "%s/" APP_MARK, path);
+   if (access(mark, F_OK) != 0) {
+      queue_status("ERR: Sistem uygulamasi kaldirilamaz");
+      return;
+   }
+   char *args[4] = { DROP_DIR "autorun", "--unregister-apps", path, NULL };
+   (void)spawn_ls_action(args);
+   int r = remove_tree(path);
+   char msg[256];
+   if (r == 0)
+      snprintf(msg, sizeof(msg), "OK: Kaldirildi: %s", name);
+   else
+      snprintf(msg, sizeof(msg), "ERR: Silinemedi (%s: %s)", name, strerror(errno));
+   queue_status(msg);
+}
+
+static void
+handle_live_wifi(void)
+{
+   FILE *in = fopen(QUEUE_WIFI_FILE, "rb");
+   if (!in) {
+      unlink(QUEUE_WIFI_FILE);
+      queue_status("ERR: Wi-Fi dosyasi okunamadi");
+      return;
+   }
+   mkdir(DROP_DIR "wifi", 0755);
+   FILE *out = fopen(DROP_DIR "wifi/network.txt", "wb");
+   if (!out) {
+      fclose(in);
+      unlink(QUEUE_WIFI_FILE);
+      queue_status("ERR: network.txt yazilamadi");
+      return;
+   }
+   char buf[512];
+   size_t rd;
+   while ((rd = fread(buf, 1, sizeof(buf), in)) > 0)
+      fwrite(buf, 1, rd, out);
+   fclose(in);
+   fclose(out);
+   chmod(DROP_DIR "wifi/network.txt", 0644);
+   unlink(QUEUE_WIFI_FILE);
+   queue_status("OK: Wi-Fi kaydedildi (yeniden baslatmada aktif)");
+}
+
+static void *
+install_apps(void *unused)
+{
+   static char paths[MAX_APPS][320];
+   char *args[MAX_APPS + 3] = { DROP_DIR "autorun", "--register-apps" };
+   (void)unused;
+   for (int i = 0; i < 60 && access(APPS_DIR ".ready", F_OK) != 0 && !census_over; i++)
+      sleep(2);
+   if (access(APPS_DIR ".ready", F_OK) == 0) {
+      int n = stage_apps_from_dir(APPS_DIR, 0, paths, args, NULL, 0);
+      unlink(APPS_DIR ".ready");
+      if (n > 0) {
+         /* (boot-apps1) Not before the census has run the LS migrator. */
+         for (int i = 0; i < 600 && !census_over; i++)
+            sleep(1);
+         if (spawn_ls_action(args) != 0) {
+            unlink(LS_DB_GONE);
+            herodrm_log("hero-run: apps: not registered now; the next boot makes LaunchServices' database anew");
+         }
+      }
+   }
+   for (int i = 0; i < 600 && !census_over; i++)
+      sleep(1);
+   herodrm_log("hero-run: live queue active at %s", QUEUE_DIR);
+   for (;;) {
+      if (access(QUEUE_INSTALL_DIR ".ready", F_OK) == 0)
+         handle_live_install();
+      if (access(QUEUE_REMOVE_FILE, F_OK) == 0)
+         handle_live_remove();
+      if (access(QUEUE_WIFI_FILE, F_OK) == 0)
+         handle_live_wifi();
+      sleep(2);
    }
    return NULL;
 }
 
 static int
-register_apps(int argc, char **argv)
+register_apps(int argc, char **argv, int unregister)
 {
    alarm(120);                          /* never a wait on lsd for as long as the phone runs */
    void *pool = objc_autoreleasePoolPush();
@@ -763,19 +951,19 @@ register_apps(int argc, char **argv)
    int status[MAX_APPS];
    for (int i = 2; i < argc && i - 2 < MAX_APPS; i++) {
       id url = send_id((id)objc_getClass("NSURL"), "fileURLWithPath:", nsstring(argv[i]), NULL);
-      status[i - 2] = lsregister ? lsregister(url, 1) : -1;     /* as root, as tell_ls_of_posters() */
+      status[i - 2] = (!unregister && lsregister) ? lsregister(url, 1) : 0;     /* as root, as tell_ls_of_posters() */
    }
    if (setgid(501) != 0 || setuid(501) != 0)
       herodrm_log("hero-run: apps: cannot become mobile");
    id workspace = objc_getClass("LSApplicationWorkspace") ?
       ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("LSApplicationWorkspace"), sel_registerName("defaultWorkspace")) : nil;
-   SEL reg = sel_registerName("registerApplication:");
+   SEL sel = sel_registerName(unregister ? "unregisterApplication:" : "registerApplication:");
    for (int i = 2; i < argc && i - 2 < MAX_APPS; i++) {
       id url = send_id((id)objc_getClass("NSURL"), "fileURLWithPath:", nsstring(argv[i]), NULL);
       BOOL ok = NO;
-      if (workspace && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(workspace, sel_registerName("respondsToSelector:"), reg))
-         ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, reg, url);
-      herodrm_log("hero-run: app %s: LSRegisterURL %d, registerApplication %d", argv[i], status[i - 2], ok);
+      if (workspace && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(workspace, sel_registerName("respondsToSelector:"), sel))
+         ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, sel, url);
+      herodrm_log("hero-run: app %s: %s=%d ws=%d", argv[i], unregister ? "unreg" : "LSRegisterURL", status[i - 2], ok);
       failed += status[i - 2] != 0 && !ok;
    }
    /* No rebuild of the whole database here (boot-apps1: it never ended); the caller has the next boot do it. */
@@ -821,7 +1009,10 @@ int
 main(int main_argc, char **main_argv)
 {
    if (main_argc > 1 && strcmp(main_argv[1], "--register-apps") == 0)
-      return register_apps(main_argc, main_argv);
+      return register_apps(main_argc, main_argv, 0);
+   if (main_argc > 1 && strcmp(main_argv[1], "--unregister-apps") == 0)
+      return register_apps(main_argc, main_argv, 1);
+   queue_init_dirs();
    disable_bluetooth_audio();
    install_audio_plugin();
    reduce_transparency();

@@ -1,0 +1,489 @@
+diff --git a/bsd/dev/herolte_gpu.c b/bsd/dev/herolte_gpu.c
+index 050892f..d185740 100644
+--- a/bsd/dev/herolte_gpu.c
++++ b/bsd/dev/herolte_gpu.c
+@@ -37,6 +37,8 @@ uint64_t herolte_gpu_va_alloc(uint64_t bytes);
+ bool herolte_gpu_map(uint64_t va, const uint64_t *pages, unsigned n);
+ void herolte_gpu_unmap(uint64_t va, unsigned n);
+ uint32_t herolte_gpu_submit(unsigned js, uint64_t jc, uint64_t *us);
++static volatile uint64_t hg_last_active;
++static uint32_t hg_gpu_cur_mhz = 260;
+ 
+ #define HG_PMU_PA       0x105c0000u
+ #define HG_PMU_G3D_CONF 0x4060u
+@@ -481,6 +483,9 @@ hg_clock_set(void)
+ 		hg_wr(top, 0x1e0, old);
+ 		delay(1000);
+ 	}
++	if (locked) {
++		hg_gpu_cur_mhz = mhz;
++	}
+ 	printf("HEROLTE GPU: clock: G3D_PLL %#x -> %#x: %s\n", old, hg_rd(top, 0x1e0), locked ? "locked" : "NOT locked, put back");
+ }
+ 
+@@ -1870,6 +1875,7 @@ herolte_gpu_present_map(uint32_t id, const uint64_t *pages, unsigned n)
+ bool
+ herolte_gpu_present_draw(int s, uint32_t off, uint32_t stride, uint32_t w, uint32_t h)
+ {
++	hg_last_active = mach_absolute_time();
+ 	lck_mtx_lock(hg_mtx);
+ 	bool ok = hgp_draw_locked(s, off, stride, w, h);
+ 	lck_mtx_unlock(hg_mtx);
+@@ -2020,6 +2026,7 @@ herolte_gpu_unmap(uint64_t va, unsigned n)
+ uint32_t
+ herolte_gpu_submit(unsigned js, uint64_t jc, uint64_t *us)
+ {
++	hg_last_active = mach_absolute_time();
+ 	if (js > 1 || jc == 0) {
+ 		return ~0u;
+ 	}
+@@ -2380,22 +2387,93 @@ hp_boot_mhz(void)
+ 	return p ? 26 * m / (p << s) : 0;
+ }
+ 
++/*
++ * (0334) Dynamic activity + thermal CPU DVFS and live telemetry state (exposed via /dev/herolte_ctl below).
++ * Profiles:
++ *   0 = cool     (idle 1200 ms -> 728 MHz, thermal throttle 55 C, recover < 48 C)
++ *   1 = balanced (idle 2500 ms -> 728 MHz, thermal throttle 65 C, recover < 56 C) [default]
++ *   2 = perf     (no idle drop while screen on, thermal throttle 75 C, recover < 65 C)
++ */
++static LCK_GRP_DECLARE(hp_ctl_grp, "herolte-ctl");
++static LCK_MTX_DECLARE(hp_ctl_lock, &hp_ctl_grp);
++static int hp_ctl_sleep;
++
++static struct {
++	uint32_t profile;
++	uint32_t hot_c;
++	uint32_t cool_c;
++	uint32_t idle_ms;
++	int      soc_max;
++	int      tmu_c[4];
++	int      bat_dc;
++	uint32_t cur_cpu_mhz;
++	uint32_t high_cpu_mhz;
++	bool     cpu_high;
++	bool     screen_off;
++	bool     hot_now;
++	bool     idle_now;
++	uint64_t dvfs_drops;
++} hp_state = {
++	.profile = 1,
++	.hot_c = 65,
++	.cool_c = 56,
++	.idle_ms = 2500,
++	.soc_max = -1000,
++	.tmu_c = { -1000, -1000, -1000, -1000 },
++	.bat_dc = -10000,
++};
++
++static const char *
++hp_profile_name(uint32_t p)
++{
++	if (p == 0) {
++		return "cool";
++	}
++	if (p == 2) {
++		return "perf";
++	}
++	return "balanced";
++}
++
++static void
++hp_apply_profile_locked(uint32_t p)
++{
++	if (p == 0) {
++		hp_state.profile = 0;
++		hp_state.hot_c = 55;
++		hp_state.cool_c = 48;
++		hp_state.idle_ms = 1200;
++	} else if (p == 2) {
++		hp_state.profile = 2;
++		hp_state.hot_c = 75;
++		hp_state.cool_c = 65;
++		hp_state.idle_ms = 0;
++	} else {
++		hp_state.profile = 1;
++		hp_state.hot_c = 65;
++		hp_state.cool_c = 56;
++		hp_state.idle_ms = 2500;
++	}
++}
++
+ static void
+ hg_power_thread(__unused void *arg, __unused wait_result_t wr)
+ {
+ 	extern struct processor *cpu_to_processor(int cpu);
+ 	extern struct processor *thread_bind(struct processor *processor);
+-	/*
+-	 * (0331) The heat is the SoC's: the battery's TEMP stayed at 28.0 C for a whole session (boot-0330: written by the
+-	 * host on Android, not measured). The TMUs read fine (boot-0330) and are calibrated by their own fuses, two points
+-	 * as Samsung's exynos8890 data (25 and 85 C): TRIMINFO bits 7:0 the code at 25 C, 15:8 the code at 85 C; their
+-	 * CURRENT_TEMP, bits 7:0, gave 44-49 C with the UI running. herohot=N, 80 C by default, back under N - 10.
+-	 * herotmu=0: no TMU read at all (and no heat limit).
+-	 */
+-	uint32_t hot = 80, tmu_on = 1;
+-	PE_parse_boot_argn("herohot", &hot, sizeof(hot));
++	uint32_t prof = 1, tmu_on = 1, hot_arg = 0, idle_arg = 0;
++	PE_parse_boot_argn("heroprofile", &prof, sizeof(prof));
+ 	PE_parse_boot_argn("herotmu", &tmu_on, sizeof(tmu_on));
+-	uint32_t cool = hot > 10 ? hot - 10 : 0;
++	lck_mtx_lock(&hp_ctl_lock);
++	hp_apply_profile_locked(prof);
++	if (PE_parse_boot_argn("herohot", &hot_arg, sizeof(hot_arg)) && hot_arg >= 45 && hot_arg <= 90) {
++		hp_state.hot_c = hot_arg;
++		hp_state.cool_c = hot_arg > 8 ? hot_arg - 8 : 37;
++	}
++	if (PE_parse_boot_argn("heroidle_ms", &idle_arg, sizeof(idle_arg)) && idle_arg <= 30000) {
++		hp_state.idle_ms = idle_arg;
++	}
++	lck_mtx_unlock(&hp_ctl_lock);
+ 	for (unsigned i = 0; i < 300 && !hc.saved; i++) {
+ 		hg_msleep(1000);
+ 	}
+@@ -2422,17 +2500,30 @@ hg_power_thread(__unused void *arg, __unused wait_result_t wr)
+ 			    sensors & (1u << i) ? "" : " (not used)");
+ 		}
+ 	}
+-	printf("HEROLTE POWER: Mongoose to %u MHz with the screen off or the SoC at %u C (back under %u C)\n", hp_boot_mhz(), hot, cool);
+-	bool hot_now = false;
++	lck_mtx_lock(&hp_ctl_lock);
++	uint32_t boot_mhz = hp_boot_mhz();
++	hp_state.high_cpu_mhz = hc.mhz;
++	hp_state.cur_cpu_mhz = hc.high ? hc.mhz : boot_mhz;
++	printf("HEROLTE POWER: profile=%s, Mongoose %u/%u MHz, idle %u ms, hot %u C (back under %u C)\n",
++	    hp_profile_name(hp_state.profile), boot_mhz, hc.mhz, hp_state.idle_ms, hp_state.hot_c, hp_state.cool_c);
++	lck_mtx_unlock(&hp_ctl_lock);
++
++	bool hot_now = false, prev_screen_off = false, prev_hot = false;
+ 	uint64_t last_log = 0;
+ 	int top = -1000, seen_max = -1000;
+ 	for (;;) {
+-		hg_msleep(200);
+-		uint64_t now = mach_absolute_time(), off = herolte_screen_off_at, ns = 0;
++		uint64_t deadline;
++		clock_interval_to_deadline(prev_screen_off ? 500000u : 100000u, NSEC_PER_USEC, &deadline);
++		(void)assert_wait_deadline(&hp_ctl_sleep, THREAD_UNINT, deadline);
++		(void)thread_block(THREAD_CONTINUE_NULL);
++
++		uint64_t now = mach_absolute_time(), off = herolte_screen_off_at, off_ns = 0;
+ 		if (off != 0 && now > off) {
+-			absolutetime_to_nanoseconds(now - off, &ns);
++			absolutetime_to_nanoseconds(now - off, &off_ns);
+ 		}
+-		bool screen_off = off != 0 && ns > 3ull * NSEC_PER_SEC;
++		bool screen_off = off != 0 && off_ns > 2ull * NSEC_PER_SEC;
++		prev_screen_off = screen_off;
++
+ 		int c[4] = { -1000, -1000, -1000, -1000 };
+ 		top = -1000;
+ 		for (unsigned i = 0; i < 4; i++) {
+@@ -2447,6 +2538,11 @@ hg_power_thread(__unused void *arg, __unused wait_result_t wr)
+ 			}
+ 		}
+ 		seen_max = top > seen_max ? top : seen_max;
++
++		lck_mtx_lock(&hp_ctl_lock);
++		uint32_t hot = hp_state.hot_c, cool = hp_state.cool_c, idle_ms = hp_state.idle_ms;
++		lck_mtx_unlock(&hp_ctl_lock);
++
+ 		if (top > -1000) {
+ 			if (top >= (int)hot) {
+ 				hot_now = true;
+@@ -2454,24 +2550,56 @@ hg_power_thread(__unused void *arg, __unused wait_result_t wr)
+ 				hot_now = false;
+ 			}
+ 		}
+-		bool want_low = screen_off || hot_now;
++		uint64_t act = hg_last_active, idle_ns = 0;
++		if (act != 0 && now > act) {
++			absolutetime_to_nanoseconds(now - act, &idle_ns);
++		}
++		bool idle_now = (!screen_off && !hot_now && idle_ms > 0 && act != 0 &&
++		    idle_ns >= (uint64_t)idle_ms * 1000000ull);
++
++		bool want_low = screen_off || hot_now || idle_now;
++		bool noisy = (hot_now != prev_hot) || (screen_off && hc.high);
++		prev_hot = hot_now;
+ 		if (!hc.broken && want_low == hc.high) {
+ 			bool ok = want_low ? hc_go_low() : hc_go_high();
+-			printf("HEROLTE POWER: Mongoose %s %u MHz (screen %s%s, SoC %d C)\n", ok ? "to" : "NOT to",
+-			    want_low ? hp_boot_mhz() : hc.mhz, screen_off ? "off" : "on", hot_now ? ", hot" : "", top);
++			if (ok && want_low && idle_now) {
++				lck_mtx_lock(&hp_ctl_lock);
++				hp_state.dvfs_drops++;
++				lck_mtx_unlock(&hp_ctl_lock);
++			}
++			if (noisy || !ok) {
++				printf("HEROLTE POWER: Mongoose %s %u MHz (screen %s%s%s, SoC %d C)\n", ok ? "to" : "NOT to",
++				    want_low ? boot_mhz : hc.mhz, screen_off ? "off" : "on",
++				    hot_now ? ", hot" : "", idle_now ? ", idle" : "", top);
++			}
+ 		}
++
++		lck_mtx_lock(&hp_ctl_lock);
++		hp_state.soc_max = top;
++		for (unsigned i = 0; i < 4; i++) {
++			hp_state.tmu_c[i] = c[i];
++		}
++		hp_state.bat_dc = herolte_fg_temp_dc;
++		hp_state.cpu_high = hc.high;
++		hp_state.cur_cpu_mhz = hc.high ? hc.mhz : boot_mhz;
++		hp_state.screen_off = screen_off;
++		hp_state.hot_now = hot_now;
++		hp_state.idle_now = idle_now;
++		uint64_t drops = hp_state.dvfs_drops;
++		lck_mtx_unlock(&hp_ctl_lock);
++
+ 		uint64_t since = 0;
+ 		absolutetime_to_nanoseconds(now - last_log, &since);
+ 		if (last_log == 0 || since > 60ull * NSEC_PER_SEC) {
+ 			last_log = now;
+ 			int b = herolte_fg_temp_dc;
+-			printf("HEROLTE POWER: SoC %d C (big %d, little %d, GPU %d, ISP %d; most %d), battery reg %d.%u C, Mongoose %s, screen %s\n",
+-			    top, c[0], c[1], c[2], c[3], seen_max, b / 10, (unsigned)(b < 0 ? -b : b) % 10, hc.high ? "up" : "down", off ? "off" : "on");
++			printf("HEROLTE POWER: SoC %d C (big %d, little %d, GPU %d, ISP %d; most %d), bat %d.%u C, Mongoose %u MHz (%s, drops %llu), screen %s\n",
++			    top, c[0], c[1], c[2], c[3], seen_max, b / 10, (unsigned)(b < 0 ? -b : b) % 10,
++			    hc.high ? hc.mhz : boot_mhz, hc.high ? "high" : "low", drops, off ? "off" : "on");
+ 			seen_max = -1000;
+ 		}
+ 	}
+ }
+-
+ static void
+ hg_thread(void *arg, __unused wait_result_t wr)
+ {
+@@ -2877,6 +3005,121 @@ ha_dev_make(void)
+ 	}
+ }
+ 
++static int
++hp_ctl_open(__unused dev_t dev, __unused int flags, __unused int devtype, __unused struct proc *p)
++{
++	return 0;
++}
++
++static int
++hp_ctl_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused struct proc *p)
++{
++	return 0;
++}
++
++static int
++hp_ctl_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
++{
++	char buf[384];
++	lck_mtx_lock(&hp_ctl_lock);
++	snprintf(buf, sizeof(buf),
++	    "SOC_MAX=%d\nBIG_C=%d\nLITTLE_C=%d\nGPU_C=%d\nISP_C=%d\nBAT_DC=%d\n"
++	    "CPU_MHZ=%u\nCPU_HIGH_MHZ=%u\nCPU_STATE=%s\nGPU_MHZ=%u\n"
++	    "HOT_C=%u\nCOOL_C=%u\nIDLE_MS=%u\nPROFILE=%s\nSCREEN=%s\n"
++	    "THROTTLED=%d\nIDLE_LOW=%d\nDVFS_DROPS=%llu\n",
++	    hp_state.soc_max, hp_state.tmu_c[0], hp_state.tmu_c[1], hp_state.tmu_c[2], hp_state.tmu_c[3],
++	    hp_state.bat_dc, hp_state.cur_cpu_mhz, hp_state.high_cpu_mhz,
++	    hp_state.cpu_high ? "high" : "low", hg_gpu_cur_mhz,
++	    hp_state.hot_c, hp_state.cool_c, hp_state.idle_ms,
++	    hp_profile_name(hp_state.profile), hp_state.screen_off ? "off" : "on",
++	    hp_state.hot_now ? 1 : 0, hp_state.idle_now ? 1 : 0, hp_state.dvfs_drops);
++	lck_mtx_unlock(&hp_ctl_lock);
++
++	off_t off = uio_offset(uio);
++	size_t len = strlen(buf);
++	if (off < 0 || (size_t)off >= len) {
++		return 0;
++	}
++	size_t remain = len - (size_t)off;
++	if ((size_t)uio_resid(uio) < remain) {
++		remain = (size_t)uio_resid(uio);
++	}
++	return uiomove((caddr_t)(buf + off), (int)remain, uio);
++}
++
++static uint32_t
++hp_parse_u32(const char *s)
++{
++	uint32_t v = 0;
++	while (*s >= '0' && *s <= '9') {
++		v = v * 10u + (uint32_t)(*s - '0');
++		s++;
++	}
++	return v;
++}
++
++static int
++hp_ctl_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
++{
++	char cmd[128];
++	size_t len = (size_t)uio_resid(uio);
++	if (len >= sizeof(cmd)) {
++		len = sizeof(cmd) - 1;
++	}
++	int err = uiomove((caddr_t)cmd, (int)len, uio);
++	if (err) {
++		return err;
++	}
++	cmd[len] = '\0';
++	while (len > 0 && (cmd[len - 1] == '\r' || cmd[len - 1] == '\n' || cmd[len - 1] == ' ')) {
++		cmd[--len] = '\0';
++	}
++	lck_mtx_lock(&hp_ctl_lock);
++	if (strncmp(cmd, "profile=cool", 12) == 0) {
++		hp_apply_profile_locked(0);
++		printf("HEROLTE CTL: profile -> cool (hot=%u C, idle=%u ms)\n", hp_state.hot_c, hp_state.idle_ms);
++	} else if (strncmp(cmd, "profile=balanced", 16) == 0) {
++		hp_apply_profile_locked(1);
++		printf("HEROLTE CTL: profile -> balanced (hot=%u C, idle=%u ms)\n", hp_state.hot_c, hp_state.idle_ms);
++	} else if (strncmp(cmd, "profile=perf", 12) == 0) {
++		hp_apply_profile_locked(2);
++		printf("HEROLTE CTL: profile -> perf (hot=%u C, idle=%u ms)\n", hp_state.hot_c, hp_state.idle_ms);
++	} else if (strncmp(cmd, "hot=", 4) == 0) {
++		uint32_t v = hp_parse_u32(cmd + 4);
++		if (v >= 45 && v <= 85) {
++			hp_state.hot_c = v;
++			hp_state.cool_c = v > 8 ? v - 8 : 37;
++			printf("HEROLTE CTL: hot -> %u C (cool %u C)\n", hp_state.hot_c, hp_state.cool_c);
++		}
++	} else if (strncmp(cmd, "idle=", 5) == 0) {
++		uint32_t v = hp_parse_u32(cmd + 5);
++		if (v <= 30000) {
++			hp_state.idle_ms = v;
++			printf("HEROLTE CTL: idle -> %u ms\n", hp_state.idle_ms);
++		}
++	}
++	lck_mtx_unlock(&hp_ctl_lock);
++	thread_wakeup((event_t)&hp_ctl_sleep);
++	return 0;
++}
++
++static const struct cdevsw hp_ctl_cdevsw = {
++	.d_open = hp_ctl_open, .d_close = hp_ctl_close, .d_read = hp_ctl_read, .d_write = hp_ctl_write,
++	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
++	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
++};
++
++static void
++hp_ctl_make(void)
++{
++	int major = cdevsw_add(-1, &hp_ctl_cdevsw);
++	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "herolte_ctl") == NULL) {
++		printf("HEROLTE CTL: failed to create /dev/herolte_ctl\n");
++	} else {
++		printf("HEROLTE CTL: created /dev/herolte_ctl (major %d)\n", major);
++	}
++}
++
+ /* The I2S block is the codec's slave (CBM_CFM); its FIFO filled by hand for now. A sine at 440 Hz. */
+ static void
+ ha_tone(void)
+@@ -3429,6 +3672,7 @@ herolte_gpu_probe(void)
+ 	    kernel_thread_start(hg_audio_thread, (void *)(uintptr_t)audio, &thread) == KERN_SUCCESS) {
+ 		thread_deallocate(thread);
+ 	}
++	hp_ctl_make();
+ 	int power = 1;                                          /* heropower=0: no sleep or heat rates (0330) */
+ 	PE_parse_boot_argn("heropower", &power, sizeof(power));
+ 	if (power &&
+diff --git a/bsd/dev/herolte_modem.c b/bsd/dev/herolte_modem.c
+index 508006d..d6d3b7c 100644
+--- a/bsd/dev/herolte_modem.c
++++ b/bsd/dev/herolte_modem.c
+@@ -171,12 +171,6 @@ hm_rd32(vm_offset_t base, uint32_t reg)
+ 	return *(volatile uint32_t *)(base + reg);
+ }
+ 
+-static inline void
+-hm_wr32(vm_offset_t base, uint32_t reg, uint32_t val)
+-{
+-	*(volatile uint32_t *)(base + reg) = val;
+-	__asm__ volatile ("dmb sy" ::: "memory");
+-}
+ 
+ static uint32_t
+ hm_read_cp_ctrl_ns(void)
+@@ -229,7 +223,7 @@ hm_contains_ci(const char *hay, const char *needle)
+  * and delivers incoming frames via hakios_net_input_unit(1, frame, len).
+  */
+ static bool
+-herolte_cell_transmit(mbuf_t packet, size_t length)
++herolte_cell_transmit(__unused mbuf_t packet, size_t length)
+ {
+ 	if (length < 14 || length > HAKIOS_NET_FRAME_MAX) {
+ 		return false;
+@@ -394,6 +388,8 @@ static const struct cdevsw hm_cdevsw = {
+ /*
+  * Modem Safe Probe & Initialization Thread
+  */
++void herolte_modem_thread(void *arg, wait_result_t wr);
++
+ void
+ herolte_modem_thread(__unused void *arg, __unused wait_result_t wr)
+ {
+diff --git a/bsd/dev/sweet_sample.c b/bsd/dev/sweet_sample.c
+index 7620c41..883a20f 100644
+--- a/bsd/dev/sweet_sample.c
++++ b/bsd/dev/sweet_sample.c
+@@ -113,25 +113,53 @@ static uint64_t sweet_top_gen;
+ extern int proc_set_task_ruse_cpu(task_t task, uint16_t policy, uint8_t percentage, uint64_t interval, uint64_t deadline,
+     int cpumon_entitled);
+ 
++static bool
++sweet_name_has(const char *name, const char *needle)
++{
++	size_t nlen = strlen(needle);
++	for (const char *c = name; *c != '\0'; c++) {
++		if (strncmp(c, needle, nlen) == 0) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ static void
+ sweet_top_cap(task_t task, const char *name)
+ {
+-	static int percent = -1;
++	static int widget_pct = -1, bg_pct = -1;
+ 	static unsigned told;
+-	if (percent < 0) {
+-		percent = 30;
+-		PE_parse_boot_argn("herowidgetcap", &percent, sizeof(percent));
++	static const char *const bg_hogs[] = {
++		"chronod", "duetexpertd", "mobileassetd", "dasd",
++		"routined", "suggestd", "coreduetd", "symptomsd",
++		"biomed", "contextstored",
++	};
++	if (widget_pct < 0) {
++		widget_pct = 8;
++		PE_parse_boot_argn("herowidgetcap", &widget_pct, sizeof(widget_pct));
++	}
++	if (bg_pct < 0) {
++		bg_pct = 15;
++		PE_parse_boot_argn("herobgcap", &bg_pct, sizeof(bg_pct));
+ 	}
+-	bool widget = false;
+-	for (const char *c = name; *c != '\0' && !widget; c++) {
+-		widget = strncmp(c, "Widge", 5) == 0;
++	int limit = 0;
++	if (sweet_name_has(name, "Widge")) {
++		limit = widget_pct;
++	} else {
++		for (unsigned i = 0; i < sizeof(bg_hogs) / sizeof(bg_hogs[0]); i++) {
++			if (sweet_name_has(name, bg_hogs[i])) {
++				limit = bg_pct;
++				break;
++			}
++		}
+ 	}
+-	if (percent <= 0 || percent > 100 || !widget) {
++	if (limit <= 0 || limit > 100) {
+ 		return;
+ 	}
+-	int err = proc_set_task_ruse_cpu(task, HERO_RUSE_THROTTLE, (uint8_t)percent, 0, 0, 1);
+-	if (told++ < 24) {
+-		printf("HEROLTE CAP: %s limited to %d%% of a core: %d\n", name, percent, err);
++	int err = proc_set_task_ruse_cpu(task, HERO_RUSE_THROTTLE, (uint8_t)limit, 0, 0, 1);
++	if (told++ < 48) {
++		printf("HEROLTE CAP: %s limited to %d%% of a core: %d\n", name, limit, err);
+ 	}
+ }
+ #endif

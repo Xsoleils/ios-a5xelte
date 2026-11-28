@@ -11,7 +11,7 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 diff --git a/bsd/dev/herolte_gpu.c b/bsd/dev/herolte_gpu.c
 --- a/bsd/dev/herolte_gpu.c
 +++ b/bsd/dev/herolte_gpu.c
-@@ -3025,7 +3025,14 @@ herolte_gpu_probe(void)
+@@ -3025,6 +3025,13 @@ herolte_gpu_probe(void)
  	if (wifi &&
  	    kernel_thread_start(hg_wifi_thread, NULL, &thread) == KERN_SUCCESS) {
  		thread_deallocate(thread);
@@ -29,7 +29,7 @@ diff --git a/bsd/dev/herolte_modem.c b/bsd/dev/herolte_modem.c
 new file mode 100644
 --- /dev/null
 +++ b/bsd/dev/herolte_modem.c
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,374 @@
 +/*
 + * HEROLTE (Galaxy S7 SM-G930F, Exynos 8890): Shannon 335 SIPC5 Modem Driver
 + *
