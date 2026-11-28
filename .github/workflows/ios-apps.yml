@@ -30,7 +30,7 @@ jobs:
             app="out/$exe.app"
             mkdir -p "$app"
             xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.0 -sdk "$sdk" -O \
-              -framework Compression -parse-as-library -o "$app/$exe" "$dir"/*.swift
+              -Xlinker -lcompression -parse-as-library -o "$app/$exe" "$dir"/*.swift
             plutil -convert binary1 -o "$app/Info.plist" "$dir/Info.plist"
             printf 'APPL????' > "$app/PkgInfo"
             if [ "$exe" = "HeroStore" ] && [ -f apps/herostore-catalog.json ]; then
