@@ -1,0 +1,384 @@
+diff --git a/bsd/dev/herolte_gpu.c b/bsd/dev/herolte_gpu.c
+index 9d848f1..210f34f 100644
+--- a/bsd/dev/herolte_gpu.c
++++ b/bsd/dev/herolte_gpu.c
+@@ -3710,6 +3710,366 @@ hg_wifi_thread(__unused void *arg, __unused wait_result_t wr)
+ 	herolte_wifi_firmware(cfg);
+ }
+ 
++/*
++ * (0336) Live boot console band below the Apple logo: snapshots the real
++ * XNU + launchd + userland console ring via a5xelte_log_snapshot() every
++ * 200 ms and draws the trailing log lines (read-only, zero synthetic lines)
++ * across y = 1792..2431 on whichever scanout buffer DECON IDMA G1 displays.
++ * Exits cleanly once SpringBoard compositing takes over the panel.
++ */
++extern void a5xelte_log_snapshot(const char **ring, uint32_t *size, uint64_t *total);
++
++#define HBCON_Y0        1792u
++#define HBCON_H         640u
++#define HBCON_OFF       (HBCON_Y0 * HG_FB_STRIDE)
++#define HBCON_BYTES     (HBCON_H * HG_FB_STRIDE)
++#define HBCON_SCALE     2u
++#define HBCON_PAD_X     24u
++#define HBCON_PAD_Y     14u
++#define HBCON_ADV_X     (6u * HBCON_SCALE)
++#define HBCON_ADV_Y     (9u * HBCON_SCALE)
++#define HBCON_COLS      116u
++#define HBCON_ROWS      34u
++#define HBCON_TAIL      8192u
++#define HBCON_MAX_TICKS 6000u
++
++static char     hbcon_lines[HBCON_ROWS][HBCON_COLS];
++static uint8_t  hbcon_lens[HBCON_ROWS];
++static union {
++	uint32_t p32[HG_PANEL_W];
++	uint64_t p64[HG_PANEL_W / 2];
++} hbcon_rowbuf;
++
++static const uint8_t hbcon_font[95][7] = {
++	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /*   */
++	{ 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 }, /* ! */
++	{ 0x0a, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* " */
++	{ 0x0a, 0x1f, 0x0a, 0x0a, 0x1f, 0x0a, 0x00 }, /* # */
++	{ 0x04, 0x0f, 0x14, 0x0e, 0x05, 0x1e, 0x04 }, /* $ */
++	{ 0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03 }, /* % */
++	{ 0x0c, 0x12, 0x0c, 0x0e, 0x12, 0x16, 0x0d }, /* & */
++	{ 0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* ascii 0x27 */
++	{ 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 }, /* ( */
++	{ 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 }, /* ) */
++	{ 0x00, 0x15, 0x0e, 0x1f, 0x0e, 0x15, 0x00 }, /* * */
++	{ 0x00, 0x04, 0x04, 0x1f, 0x04, 0x04, 0x00 }, /* + */
++	{ 0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08 }, /* , */
++	{ 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00 }, /* - */
++	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x0c }, /* . */
++	{ 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 }, /* / */
++	{ 0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e }, /* 0 */
++	{ 0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e }, /* 1 */
++	{ 0x0e, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1f }, /* 2 */
++	{ 0x0e, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0e }, /* 3 */
++	{ 0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02 }, /* 4 */
++	{ 0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e }, /* 5 */
++	{ 0x0e, 0x10, 0x10, 0x1e, 0x11, 0x11, 0x0e }, /* 6 */
++	{ 0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 }, /* 7 */
++	{ 0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e }, /* 8 */
++	{ 0x0e, 0x11, 0x11, 0x0f, 0x01, 0x01, 0x0e }, /* 9 */
++	{ 0x00, 0x0c, 0x0c, 0x00, 0x0c, 0x0c, 0x00 }, /* : */
++	{ 0x00, 0x04, 0x00, 0x00, 0x04, 0x04, 0x08 }, /* ; */
++	{ 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02 }, /* < */
++	{ 0x00, 0x00, 0x1f, 0x00, 0x1f, 0x00, 0x00 }, /* = */
++	{ 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08 }, /* > */
++	{ 0x0e, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04 }, /* ? */
++	{ 0x0e, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0e }, /* @ */
++	{ 0x04, 0x0a, 0x11, 0x11, 0x1f, 0x11, 0x11 }, /* A */
++	{ 0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e }, /* B */
++	{ 0x0f, 0x10, 0x10, 0x10, 0x10, 0x10, 0x0f }, /* C */
++	{ 0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e }, /* D */
++	{ 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f }, /* E */
++	{ 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10 }, /* F */
++	{ 0x0f, 0x10, 0x10, 0x13, 0x11, 0x11, 0x0e }, /* G */
++	{ 0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11 }, /* H */
++	{ 0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e }, /* I */
++	{ 0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0c }, /* J */
++	{ 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 }, /* K */
++	{ 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f }, /* L */
++	{ 0x11, 0x1b, 0x15, 0x11, 0x11, 0x11, 0x11 }, /* M */
++	{ 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }, /* N */
++	{ 0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, /* O */
++	{ 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10 }, /* P */
++	{ 0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d }, /* Q */
++	{ 0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11 }, /* R */
++	{ 0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e }, /* S */
++	{ 0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, /* T */
++	{ 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, /* U */
++	{ 0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04 }, /* V */
++	{ 0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11 }, /* W */
++	{ 0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11 }, /* X */
++	{ 0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04 }, /* Y */
++	{ 0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f }, /* Z */
++	{ 0x0e, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0e }, /* [ */
++	{ 0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01 }, /* ascii 0x5c */
++	{ 0x0e, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0e }, /* ] */
++	{ 0x04, 0x0a, 0x11, 0x00, 0x00, 0x00, 0x00 }, /* ^ */
++	{ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f }, /* _ */
++	{ 0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00 }, /* ` */
++	{ 0x00, 0x00, 0x0e, 0x01, 0x0f, 0x11, 0x0f }, /* a */
++	{ 0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x1e }, /* b */
++	{ 0x00, 0x00, 0x0e, 0x10, 0x10, 0x10, 0x0e }, /* c */
++	{ 0x01, 0x01, 0x0f, 0x11, 0x11, 0x11, 0x0f }, /* d */
++	{ 0x00, 0x00, 0x0e, 0x11, 0x1f, 0x10, 0x0e }, /* e */
++	{ 0x06, 0x08, 0x1e, 0x08, 0x08, 0x08, 0x08 }, /* f */
++	{ 0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x0e }, /* g */
++	{ 0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x11 }, /* h */
++	{ 0x04, 0x00, 0x0c, 0x04, 0x04, 0x04, 0x0e }, /* i */
++	{ 0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0c }, /* j */
++	{ 0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12 }, /* k */
++	{ 0x0c, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e }, /* l */
++	{ 0x00, 0x00, 0x1a, 0x15, 0x15, 0x15, 0x11 }, /* m */
++	{ 0x00, 0x00, 0x1e, 0x11, 0x11, 0x11, 0x11 }, /* n */
++	{ 0x00, 0x00, 0x0e, 0x11, 0x11, 0x11, 0x0e }, /* o */
++	{ 0x00, 0x00, 0x1e, 0x11, 0x1e, 0x10, 0x10 }, /* p */
++	{ 0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x01 }, /* q */
++	{ 0x00, 0x00, 0x16, 0x18, 0x10, 0x10, 0x10 }, /* r */
++	{ 0x00, 0x00, 0x0f, 0x10, 0x0e, 0x01, 0x1e }, /* s */
++	{ 0x08, 0x08, 0x1e, 0x08, 0x08, 0x08, 0x06 }, /* t */
++	{ 0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0d }, /* u */
++	{ 0x00, 0x00, 0x11, 0x11, 0x11, 0x0a, 0x04 }, /* v */
++	{ 0x00, 0x00, 0x11, 0x15, 0x15, 0x15, 0x0a }, /* w */
++	{ 0x00, 0x00, 0x11, 0x0a, 0x04, 0x0a, 0x11 }, /* x */
++	{ 0x00, 0x00, 0x11, 0x11, 0x0f, 0x01, 0x0e }, /* y */
++	{ 0x00, 0x00, 0x1f, 0x02, 0x04, 0x08, 0x1f }, /* z */
++	{ 0x06, 0x08, 0x08, 0x10, 0x08, 0x08, 0x06 }, /* { */
++	{ 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, /* | */
++	{ 0x0c, 0x02, 0x02, 0x01, 0x02, 0x02, 0x0c }, /* } */
++	{ 0x00, 0x00, 0x0a, 0x15, 0x00, 0x00, 0x00 }, /* ~ */
++};
++
++static bool
++hbcon_has_ci(const char *s, uint32_t len, const char *pat)
++{
++	uint32_t plen = 0;
++	while (pat[plen]) {
++		plen++;
++	}
++	if (plen == 0 || len < plen) {
++		return false;
++	}
++	for (uint32_t i = 0; i <= len - plen; i++) {
++		uint32_t j = 0;
++		for (; j < plen; j++) {
++			char a = s[i + j];
++			char b = pat[j];
++			if (a >= 'A' && a <= 'Z') {
++				a = (char)(a + ('a' - 'A'));
++			}
++			if (b >= 'A' && b <= 'Z') {
++				b = (char)(b + ('a' - 'A'));
++			}
++			if (a != b) {
++				break;
++			}
++		}
++		if (j == plen) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static uint32_t
++hbcon_collect(const char *ring, uint32_t rsize, uint64_t total, uint32_t *head_out)
++{
++	uint64_t avail = total > (uint64_t)rsize ? (uint64_t)rsize : total;
++	uint64_t start = total - avail;
++	if (avail > HBCON_TAIL) {
++		start = total - HBCON_TAIL;
++		while (start < total && ring[(uint32_t)(start % rsize)] != '\n') {
++			start++;
++		}
++		if (start < total) {
++			start++;
++		}
++	}
++	uint32_t cur_row = 0;
++	uint32_t cur_col = 0;
++	uint32_t nlines = 0;
++	bool need_nl = true;
++	for (uint64_t k = start; k < total; k++) {
++		uint8_t c = (uint8_t)ring[(uint32_t)(k % rsize)];
++		if (c == '\r' || c == '\0') {
++			continue;
++		}
++		if (c == '\n') {
++			if (need_nl) {
++				if (nlines > 0) {
++					cur_row = (cur_row + 1u) % HBCON_ROWS;
++				}
++				hbcon_lens[cur_row] = 0;
++				if (nlines < HBCON_ROWS) {
++					nlines++;
++				}
++			}
++			cur_col = 0;
++			need_nl = true;
++			continue;
++		}
++		if (need_nl || cur_col >= HBCON_COLS) {
++			if (nlines > 0) {
++				cur_row = (cur_row + 1u) % HBCON_ROWS;
++			}
++			hbcon_lens[cur_row] = 0;
++			cur_col = 0;
++			if (nlines < HBCON_ROWS) {
++				nlines++;
++			}
++			need_nl = false;
++		}
++		if (c == '\t' || c < 0x20u || c >= 0x7fu) {
++			c = ' ';
++		}
++		hbcon_lines[cur_row][cur_col++] = (char)c;
++		hbcon_lens[cur_row] = (uint8_t)cur_col;
++	}
++	if (nlines == 0) {
++		*head_out = 0;
++		return 0;
++	}
++	*head_out = (cur_row + HBCON_ROWS + 1u - nlines) % HBCON_ROWS;
++	return nlines;
++}
++
++static void
++hbcon_fill_row(uint32_t color)
++{
++	for (uint32_t x = 0; x < HG_PANEL_W; x++) {
++		hbcon_rowbuf.p32[x] = color;
++	}
++}
++
++static void
++hbcon_blit_line(vm_offset_t va, uint32_t py)
++{
++	volatile uint64_t *dst = (volatile uint64_t *)(va + (vm_offset_t)py * HG_FB_STRIDE);
++	const uint64_t *src = hbcon_rowbuf.p64;
++	for (uint32_t i = 0; i < HG_PANEL_W / 2u; i++) {
++		dst[i] = src[i];
++	}
++}
++
++static void
++hbcon_render(vm_offset_t va, uint32_t head, uint32_t nlines)
++{
++	const uint32_t bg = 0xff000000u;
++	hbcon_fill_row(0xff282424u);
++	hbcon_blit_line(va, 0);
++	hbcon_fill_row(bg);
++	for (uint32_t py = 1; py < HBCON_PAD_Y; py++) {
++		hbcon_blit_line(va, py);
++	}
++	for (uint32_t r = 0; r < HBCON_ROWS; r++) {
++		uint32_t y0 = HBCON_PAD_Y + r * HBCON_ADV_Y;
++		if (r >= nlines) {
++			hbcon_fill_row(bg);
++			for (uint32_t dy = 0; dy < HBCON_ADV_Y; dy++) {
++				hbcon_blit_line(va, y0 + dy);
++			}
++			continue;
++		}
++		uint32_t idx = (head + r) % HBCON_ROWS;
++		uint32_t len = hbcon_lens[idx];
++		const char *line = hbcon_lines[idx];
++		uint32_t fg = 0xffece6e0u;
++		if (hbcon_has_ci(line, len, "panic") || hbcon_has_ci(line, len, "failed") ||
++		    hbcon_has_ci(line, len, "fault")) {
++			fg = 0xff7878ffu;
++		} else if (hbcon_has_ci(line, len, "HEROLTE ") || hbcon_has_ci(line, len, "SWEET ") ||
++		    hbcon_has_ci(line, len, "hero-run")) {
++			fg = 0xffa8e898u;
++		}
++		for (uint32_t frow = 0; frow < 7u; frow++) {
++			uint32_t x = 0;
++			for (; x < HBCON_PAD_X; x++) {
++				hbcon_rowbuf.p32[x] = bg;
++			}
++			for (uint32_t c = 0; c < len; c++) {
++				uint8_t ch = (uint8_t)line[c];
++				uint8_t bits = (ch >= 0x20u && ch <= 0x7eu) ?
++				    hbcon_font[ch - 0x20u][frow] : 0u;
++				for (uint32_t col = 0; col < 5u; col++) {
++					uint32_t px = (bits & (1u << (4u - col))) ? fg : bg;
++					hbcon_rowbuf.p32[x++] = px;
++					hbcon_rowbuf.p32[x++] = px;
++				}
++				hbcon_rowbuf.p32[x++] = bg;
++				hbcon_rowbuf.p32[x++] = bg;
++			}
++			for (; x < HG_PANEL_W; x++) {
++				hbcon_rowbuf.p32[x] = bg;
++			}
++			uint32_t sy = y0 + frow * HBCON_SCALE;
++			hbcon_blit_line(va, sy);
++			hbcon_blit_line(va, sy + 1u);
++		}
++		hbcon_fill_row(bg);
++		for (uint32_t dy = 7u * HBCON_SCALE; dy < HBCON_ADV_Y; dy++) {
++			hbcon_blit_line(va, y0 + dy);
++		}
++	}
++	hbcon_fill_row(bg);
++	for (uint32_t py = HBCON_PAD_Y + HBCON_ROWS * HBCON_ADV_Y; py < HBCON_H; py++) {
++		hbcon_blit_line(va, py);
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++}
++
++static void
++hbcon_thread(__unused void *arg, __unused wait_result_t wr)
++{
++	vm_offset_t va1 = 0, va2 = 0;
++	uint64_t prev_total = 0;
++	uint32_t last_pa = 0;
++	uint32_t ticks = 0;
++
++	printf("HEROLTE BOOTCON: live console thread started (y=%u..%u, %ux%u)\n",
++	    HBCON_Y0, HBCON_Y0 + HBCON_H - 1u, HBCON_COLS, HBCON_ROWS);
++	for (; ticks < HBCON_MAX_TICKS; ticks++) {
++		if (hfb_flips >= 10 || hgp_frames >= 12 || hp_state.screen_off) {
++			break;
++		}
++		const char *ring = NULL;
++		uint32_t rsize = 0;
++		uint64_t total = 0;
++		a5xelte_log_snapshot(&ring, &rsize, &total);
++		uint32_t cur_pa = (hfb_state == 1 && hfb_idma) ? hg_rd(hfb_idma, 0xb74) : (uint32_t)HG_FB_PA;
++		if (cur_pa != (uint32_t)HG_FB2_PA) {
++			cur_pa = (uint32_t)HG_FB_PA;
++		}
++		if (ring && rsize > 0 && total > 0 && (total != prev_total || cur_pa != last_pa)) {
++			vm_offset_t va = 0;
++			if (cur_pa == (uint32_t)HG_FB2_PA) {
++				if (!va2) {
++					va2 = ml_io_map((vm_offset_t)(HG_FB2_PA + HBCON_OFF), HBCON_BYTES);
++				}
++				va = va2;
++			} else {
++				if (!va1) {
++					va1 = ml_io_map((vm_offset_t)(HG_FB_PA + HBCON_OFF), HBCON_BYTES);
++				}
++				va = va1;
++			}
++			if (va) {
++				uint32_t head = 0;
++				uint32_t nlines = hbcon_collect(ring, rsize, total, &head);
++				if (hfb_flips >= 10 || hgp_frames >= 12 || hp_state.screen_off) {
++					break;
++				}
++				hbcon_render(va, head, nlines);
++				prev_total = total;
++				last_pa = cur_pa;
++			}
++		}
++		hg_msleep(200);
++	}
++	printf("HEROLTE BOOTCON: %s (flips=%llu frames=%llu ticks=%u); handoff clean\n",
++	    (hfb_flips >= 10 || hgp_frames >= 12) ? "GUI active" :
++	    (hp_state.screen_off ? "screen off" : "timeout"),
++	    (unsigned long long)hfb_flips, (unsigned long long)hgp_frames, ticks);
++}
++
+ void
+ herolte_gpu_probe(void)
+ {
+@@ -3745,6 +4105,12 @@ herolte_gpu_probe(void)
+ 		thread_deallocate(thread);
+ 	}
+ 	hp_ctl_make();
++	int bootcon = 1;                                        /* herobootcon=0: keep splash screen clean (0336) */
++	PE_parse_boot_argn("herobootcon", &bootcon, sizeof(bootcon));
++	if (bootcon &&
++	    kernel_thread_start(hbcon_thread, NULL, &thread) == KERN_SUCCESS) {
++		thread_deallocate(thread);
++	}
+ 	hp_pmu = ml_io_map(0x105c0000u, 0x4000);
+ 	if (hp_pmu) {
+ 		PE_halt_restart = herolte_halt_restart;
