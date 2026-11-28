@@ -883,8 +883,7 @@ stage_dropped_apps_early(void)
    char names[MAX_APPS][256];
    int count = collect_our_apps(names);
    if (count > 0 && !apps_known_matches(names, count)) {
-      herodrm_log("hero-run: apps: %d installed app(s) pending registration; resetting LaunchServices DB", count);
-      unlink(LS_DB_GONE);
+      herodrm_log("hero-run: apps: %d installed app(s) pending live registration (keeping LS DB)", count);
       apps_need_register = 1;
    }
 }
@@ -925,8 +924,7 @@ handle_live_install(void)
       else
          snprintf(msg, sizeof(msg), "OK: %d uygulama kuruldu", n);
    } else {
-      unlink(LS_DB_GONE);
-      snprintf(msg, sizeof(msg), "OK: Kuruldu (sonraki acilista kaydolacak): %s", name);
+      snprintf(msg, sizeof(msg), "OK: Kuruldu (sonraki acilista canli kaydolacak): %s", name);
    }
    queue_status(msg);
 }
@@ -1125,12 +1123,18 @@ install_apps(void *unused)
             args[2 + i] = paths[i];
          }
          args[2 + count] = NULL;
-         if (spawn_ls_action(args) == 0) {
-            write_apps_known(names, count);
-         } else {
-            unlink(LS_DB_GONE);
-            herodrm_log("hero-run: apps: not registered now; the next boot makes LaunchServices' database anew");
+         int registered = 0;
+         for (int attempt = 0; attempt < 3; attempt++) {
+            if (spawn_ls_action(args) == 0) {
+               write_apps_known(names, count);
+               registered = 1;
+               break;
+            }
+            if (attempt < 2)
+               sleep(15);
          }
+         if (!registered)
+            herodrm_log("hero-run: apps: live registration deferred; keeping LS DB intact");
       }
    }
    herodrm_log("hero-run: live queue active at %s", QUEUE_DIR);

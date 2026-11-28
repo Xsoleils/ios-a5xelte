@@ -1,36 +1,41 @@
 diff --git a/bsd/dev/herolte_gpu.c b/bsd/dev/herolte_gpu.c
-index 9d848f1..210f34f 100644
+index 9d848f1..6bdf71c 100644
 --- a/bsd/dev/herolte_gpu.c
 +++ b/bsd/dev/herolte_gpu.c
-@@ -3710,6 +3710,366 @@ hg_wifi_thread(__unused void *arg, __unused wait_result_t wr)
+@@ -3710,6 +3710,399 @@ hg_wifi_thread(__unused void *arg, __unused wait_result_t wr)
  	herolte_wifi_firmware(cfg);
  }
  
 +/*
-+ * (0336) Live boot console band below the Apple logo: snapshots the real
-+ * XNU + launchd + userland console ring via a5xelte_log_snapshot() every
-+ * 200 ms and draws the trailing log lines (read-only, zero synthetic lines)
-+ * across y = 1792..2431 on whichever scanout buffer DECON IDMA G1 displays.
-+ * Exits cleanly once SpringBoard compositing takes over the panel.
++ * (0336) Full-screen live boot console: snapshots the real XNU + launchd +
++ * userland console ring via a5xelte_log_snapshot() every 250 ms and draws
++ * the trailing real log lines (read-only, zero synthetic lines) across the
++ * full 1440x2560 panel on whichever scanout buffer DECON IDMA G1 displays,
++ * using write-combining and per-row dirty tracking. Exits cleanly once
++ * SpringBoard compositing takes over the panel.
 + */
 +extern void a5xelte_log_snapshot(const char **ring, uint32_t *size, uint64_t *total);
++extern vm_offset_t ml_io_map_wcomb(vm_offset_t, vm_size_t);
 +
-+#define HBCON_Y0        1792u
-+#define HBCON_H         640u
-+#define HBCON_OFF       (HBCON_Y0 * HG_FB_STRIDE)
-+#define HBCON_BYTES     (HBCON_H * HG_FB_STRIDE)
-+#define HBCON_SCALE     2u
-+#define HBCON_PAD_X     24u
-+#define HBCON_PAD_Y     14u
++#define HBCON_Y0        0u
++#define HBCON_H         HG_PANEL_H
++#define HBCON_OFF       0u
++#define HBCON_BYTES     HG_PANEL_BYTES
++#define HBCON_SCALE     3u
++#define HBCON_PAD_X     18u
++#define HBCON_PAD_Y     32u
 +#define HBCON_ADV_X     (6u * HBCON_SCALE)
-+#define HBCON_ADV_Y     (9u * HBCON_SCALE)
-+#define HBCON_COLS      116u
-+#define HBCON_ROWS      34u
-+#define HBCON_TAIL      8192u
-+#define HBCON_MAX_TICKS 6000u
++#define HBCON_ADV_Y     26u
++#define HBCON_COLS      78u
++#define HBCON_ROWS      96u
++#define HBCON_TAIL      16384u
++#define HBCON_MAX_TICKS 4800u
 +
 +static char     hbcon_lines[HBCON_ROWS][HBCON_COLS];
 +static uint8_t  hbcon_lens[HBCON_ROWS];
++static char     hbcon_prev_lines[HBCON_ROWS][HBCON_COLS];
++static uint8_t  hbcon_prev_lens[HBCON_ROWS];
++static bool     hbcon_have_prev;
 +static union {
 +	uint32_t p32[HG_PANEL_W];
 +	uint64_t p64[HG_PANEL_W / 2];
@@ -247,27 +252,51 @@ index 9d848f1..210f34f 100644
 +}
 +
 +static void
-+hbcon_render(vm_offset_t va, uint32_t head, uint32_t nlines)
++hbcon_render(vm_offset_t va, uint32_t head, uint32_t nlines, bool full_redraw)
 +{
 +	const uint32_t bg = 0xff000000u;
-+	hbcon_fill_row(0xff282424u);
-+	hbcon_blit_line(va, 0);
-+	hbcon_fill_row(bg);
-+	for (uint32_t py = 1; py < HBCON_PAD_Y; py++) {
-+		hbcon_blit_line(va, py);
++	if (full_redraw) {
++		hbcon_fill_row(bg);
++		for (uint32_t py = 0; py < HBCON_PAD_Y; py++) {
++			hbcon_blit_line(va, py);
++		}
++		for (uint32_t py = HBCON_PAD_Y + HBCON_ROWS * HBCON_ADV_Y; py < HBCON_H; py++) {
++			hbcon_blit_line(va, py);
++		}
 +	}
 +	for (uint32_t r = 0; r < HBCON_ROWS; r++) {
++		if ((r & 7u) == 0 && (hfb_flips >= 10 || hgp_frames >= 12 || hp_state.screen_off)) {
++			return;
++		}
++		uint32_t idx = (head + r) % HBCON_ROWS;
++		uint32_t len = (r < nlines) ? hbcon_lens[idx] : 0u;
++		if (len > HBCON_COLS) {
++			len = HBCON_COLS;
++		}
++		const char *line = (r < nlines) ? hbcon_lines[idx] : NULL;
++		if (!full_redraw && len == hbcon_prev_lens[r]) {
++			uint32_t k = 0;
++			for (; k < len; k++) {
++				if (line[k] != hbcon_prev_lines[r][k]) {
++					break;
++				}
++			}
++			if (k == len) {
++				continue;
++			}
++		}
++		hbcon_prev_lens[r] = (uint8_t)len;
++		for (uint32_t k = 0; k < len; k++) {
++			hbcon_prev_lines[r][k] = line[k];
++		}
 +		uint32_t y0 = HBCON_PAD_Y + r * HBCON_ADV_Y;
-+		if (r >= nlines) {
++		if (len == 0) {
 +			hbcon_fill_row(bg);
 +			for (uint32_t dy = 0; dy < HBCON_ADV_Y; dy++) {
 +				hbcon_blit_line(va, y0 + dy);
 +			}
 +			continue;
 +		}
-+		uint32_t idx = (head + r) % HBCON_ROWS;
-+		uint32_t len = hbcon_lens[idx];
-+		const char *line = hbcon_lines[idx];
 +		uint32_t fg = 0xffece6e0u;
 +		if (hbcon_has_ci(line, len, "panic") || hbcon_has_ci(line, len, "failed") ||
 +		    hbcon_has_ci(line, len, "fault")) {
@@ -289,7 +318,9 @@ index 9d848f1..210f34f 100644
 +					uint32_t px = (bits & (1u << (4u - col))) ? fg : bg;
 +					hbcon_rowbuf.p32[x++] = px;
 +					hbcon_rowbuf.p32[x++] = px;
++					hbcon_rowbuf.p32[x++] = px;
 +				}
++				hbcon_rowbuf.p32[x++] = bg;
 +				hbcon_rowbuf.p32[x++] = bg;
 +				hbcon_rowbuf.p32[x++] = bg;
 +			}
@@ -299,16 +330,14 @@ index 9d848f1..210f34f 100644
 +			uint32_t sy = y0 + frow * HBCON_SCALE;
 +			hbcon_blit_line(va, sy);
 +			hbcon_blit_line(va, sy + 1u);
++			hbcon_blit_line(va, sy + 2u);
 +		}
 +		hbcon_fill_row(bg);
 +		for (uint32_t dy = 7u * HBCON_SCALE; dy < HBCON_ADV_Y; dy++) {
 +			hbcon_blit_line(va, y0 + dy);
 +		}
 +	}
-+	hbcon_fill_row(bg);
-+	for (uint32_t py = HBCON_PAD_Y + HBCON_ROWS * HBCON_ADV_Y; py < HBCON_H; py++) {
-+		hbcon_blit_line(va, py);
-+	}
++	hbcon_have_prev = true;
 +	__asm__ volatile ("dsb sy" ::: "memory");
 +}
 +
@@ -338,12 +367,12 @@ index 9d848f1..210f34f 100644
 +			vm_offset_t va = 0;
 +			if (cur_pa == (uint32_t)HG_FB2_PA) {
 +				if (!va2) {
-+					va2 = ml_io_map((vm_offset_t)(HG_FB2_PA + HBCON_OFF), HBCON_BYTES);
++					va2 = ml_io_map_wcomb((vm_offset_t)(HG_FB2_PA + HBCON_OFF), HBCON_BYTES);
 +				}
 +				va = va2;
 +			} else {
 +				if (!va1) {
-+					va1 = ml_io_map((vm_offset_t)(HG_FB_PA + HBCON_OFF), HBCON_BYTES);
++					va1 = ml_io_map_wcomb((vm_offset_t)(HG_FB_PA + HBCON_OFF), HBCON_BYTES);
 +				}
 +				va = va1;
 +			}
@@ -353,12 +382,16 @@ index 9d848f1..210f34f 100644
 +				if (hfb_flips >= 10 || hgp_frames >= 12 || hp_state.screen_off) {
 +					break;
 +				}
-+				hbcon_render(va, head, nlines);
++				bool full_redraw = (!hbcon_have_prev || cur_pa != last_pa);
++				hbcon_render(va, head, nlines, full_redraw);
++				if (hfb_flips >= 10 || hgp_frames >= 12 || hp_state.screen_off) {
++					break;
++				}
 +				prev_total = total;
 +				last_pa = cur_pa;
 +			}
 +		}
-+		hg_msleep(200);
++		hg_msleep(250);
 +	}
 +	printf("HEROLTE BOOTCON: %s (flips=%llu frames=%llu ticks=%u); handoff clean\n",
 +	    (hfb_flips >= 10 || hgp_frames >= 12) ? "GUI active" :
@@ -369,7 +402,7 @@ index 9d848f1..210f34f 100644
  void
  herolte_gpu_probe(void)
  {
-@@ -3745,6 +4105,12 @@ herolte_gpu_probe(void)
+@@ -3745,6 +4138,12 @@ herolte_gpu_probe(void)
  		thread_deallocate(thread);
  	}
  	hp_ctl_make();
